@@ -462,6 +462,13 @@ impl FilmcraftApp {
 }
 
 impl eframe::App for FilmcraftApp {
+    /// The desktop app persists only the main window's geometry (#1994, `native_options` in the
+    /// app): the UI state has its own storage, and egui's memory (open menus, scroll offsets, …)
+    /// starts fresh each launch.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     /// Snapshot this callback's fresh surface geometry, optionally drop the window system's
     /// input (`--control-input-only`), synthesize agent input, and offer at most one queued synthetic step. A step already preserved by
     /// hidden logic callbacks is not appended twice; a real UI pass clears it.

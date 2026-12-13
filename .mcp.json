@@ -1,12 +1,12 @@
 {
   "mcpServers": {
     "filmcraft": {
-      "command": "target/release/filmcraft-cli",
-      "args": ["mcp", "--bridge", "127.0.0.1:9886"]
+      "command": "cmd",
+      "args": ["/c", "F:\\CODING Projects\\VideoEditor\\tools\\filmcraft-mcp-bridge.cmd"]
     },
     "filmcraft-headless": {
-      "command": "target/release/filmcraft-cli",
-      "args": ["mcp", "--demo"]
+      "command": "F:\\CODING Projects\\VideoEditor\\target\\release\\filmcraft-cli.exe",
+      "args": ["mcp"]
     }
   }
 }

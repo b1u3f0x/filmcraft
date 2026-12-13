@@ -309,6 +309,10 @@ fn absolute(path: &str) -> String {
 
 #[tokio::main]
 async fn main() {
+    // An import or MCP session that touches an empty card-reader slot gets an error, not the
+    // system's "No Disk" box (#5328).
+    #[cfg(windows)]
+    filmcraft_platform::error_mode::suppress_critical_error_dialogs();
     cli().await;
     if STDOUT_ERROR.load(Ordering::Relaxed) {
         std::process::exit(1);

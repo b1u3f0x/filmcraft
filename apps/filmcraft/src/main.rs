@@ -216,6 +216,10 @@ fn reject_nightly_cli_overrides(nightly: bool, launch: &Launch) {
 }
 
 fn main() -> eframe::Result {
+    // Before anything touches a drive: an empty card-reader slot fails a call instead of raising
+    // the system's "No Disk" box, which the Media Browser re-raised on every pass (#5328).
+    #[cfg(windows)]
+    filmcraft_platform::error_mode::suppress_critical_error_dialogs();
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     let nightly = launch_profile::current().is_nightly();
     // Windows: the update helper is a copy of this program started with `--finish-update`. A
@@ -228,7 +232,8 @@ fn main() -> eframe::Result {
     // `--test-graphics-start <mode>`. It creates the device the window would, then exits.
     let args: Vec<std::ffi::OsString> = arguments.clone();
     let test_setup = |mode| {
-        let mut options = native_options(false);
+        // only the wgpu setup is read here: no window opens, so no geometry is read or written
+        let mut options = native_options(true, None);
         graphics::apply(&mut options, mode, eframe::wgpu::Backends::from_env());
         options.wgpu_options.wgpu_setup
     };
@@ -341,7 +346,11 @@ fn main() -> eframe::Result {
     // A panic in a FilmCraft started again for it saved the next mode for the next launch.
     let mut next_saved = false;
     let started = loop {
-        let mut options = native_options(launch.control_port.is_some());
+        // A control server usually means an agent started this window; `FILMCRAFT_INTERACTIVE_CONTROL`
+        // says a person is using it with an agent alongside (tools/Start-FilmCraft.ps1), so it takes
+        // focus and remembers its geometry like any other start.
+        let agent = launch.control_port.is_some() && std::env::var_os(INTERACTIVE_CONTROL).is_none();
+        let mut options = native_options(agent, data_root.as_deref());
         // Before eframe creates the wgpu instance (e.g. no OpenGL on Windows, see graphics.rs).
         graphics::apply(&mut options, graphics.mode(), backend_override);
         let app_created = Arc::new(AtomicBool::new(false));
@@ -463,8 +472,21 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
     panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message")
 }
 
+/// Set (to anything) when a person starts the app with `--control` to work alongside an agent.
+const INTERACTIVE_CONTROL: &str = "FILMCRAFT_INTERACTIVE_CONTROL";
+
+/// The file in the data directory that remembers the main window's geometry (#1994).
+const WINDOW_FILE: &str = "window.ron";
+
 /// The main window's options; built for each start attempt (they hold a one-shot hook).
-fn native_options(agent: bool) -> eframe::NativeOptions {
+///
+/// The window's position, size and maximized / full-screen state are kept in `window.ron` in the
+/// data directory and restored on the next launch (#1994); eframe sizes the window to a monitor and
+/// moves a remembered position back onto one. Only the geometry is persisted (the app turns off
+/// egui's memory, see `persist_egui_memory` in the UI crate). A window started for an agent
+/// (`--control`) opens where the user's window was but writes nothing back, so an automation run
+/// sharing the data directory never moves the user's window.
+fn native_options(agent: bool, data_dir: Option<&std::path::Path>) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(filmcraft_ui_egui::os_window::name())
@@ -480,6 +502,8 @@ fn native_options(agent: bool) -> eframe::NativeOptions {
             // Wayland matches the window to `packaging/linux/ai.storyteller.filmcraft.desktop`.
             .with_app_id(filmcraft_ui_egui::os_window::app_id()),
         event_loop_builder: agent_event_loop(agent),
+        persist_window: !agent,
+        persistence_path: data_dir.map(|d| d.join(WINDOW_FILE)),
         ..Default::default()
     }
 }
@@ -925,6 +949,19 @@ fn project_patterns() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    /// #1994: the window geometry file lives in the data directory, the user's window is
+    /// remembered, and an agent's window (`--control`) reads it but writes nothing back.
+    #[test]
+    fn window_geometry_is_remembered_in_the_data_directory_but_not_for_an_agent() {
+        let dir = std::path::Path::new("data");
+        let user = super::native_options(false, Some(dir));
+        assert!(user.persist_window);
+        assert_eq!(user.persistence_path.as_deref(), Some(dir.join(super::WINDOW_FILE).as_path()));
+        let agent = super::native_options(true, Some(dir));
+        assert!(!agent.persist_window, "an automation run must not move the user's window");
+        assert_eq!(agent.persistence_path.as_deref(), Some(dir.join(super::WINDOW_FILE).as_path()));
+    }
+
     /// A Launcher start hands `main` the profile's own tail: the raw argv (still holding
     /// `--launch-profile`/`--profile-root`) made `args::parse` exit 2 on every Nightly window.
     #[test]
