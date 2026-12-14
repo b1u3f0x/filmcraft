@@ -7,6 +7,7 @@ use craft_ai_core::{AppId, ConsentLedger};
 use filmcraft_engine::Session;
 
 use crate::budget::{Budget, budget_path};
+use crate::generate::{JobRecord, PendingJob};
 use crate::tools::{APP, ensure_animate};
 
 /// FilmCraft's AI state, one per [`Session`]; get it with [`state`].
@@ -21,6 +22,10 @@ pub struct AiState {
     pub open_generate: Option<Option<u64>>,
     /// What agents may spend, loaded from `ai-budget.json` in the data folder (zero when none).
     pub budget: Budget,
+    /// Generate jobs still running or not yet imported (see `generate::poll`).
+    pub pending: Vec<PendingJob>,
+    /// Finished generate jobs, newest last, for `ai.jobs`.
+    pub records: Vec<JobRecord>,
 }
 
 impl AiState {
@@ -42,7 +47,7 @@ impl AiState {
                 (Err(why), ConsentLedger::default())
             }
         };
-        Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()) }
+        Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()), pending: Vec::new(), records: Vec::new() }
     }
 }
 
@@ -72,7 +77,7 @@ pub fn set_factory_for_tests(f: impl Fn() -> ProviderFactory + Send + Sync + 'st
 }
 
 /// The factory for a new client: a test's, else [`factory`].
-fn current_factory() -> ProviderFactory {
+pub(crate) fn current_factory() -> ProviderFactory {
     match TEST_FACTORY.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         Some(make) => make(),
         None => factory(),

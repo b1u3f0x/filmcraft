@@ -2,7 +2,9 @@
 
 pub mod budget;
 mod commands;
+pub mod generate;
 pub mod seedance;
+pub mod sidecar;
 mod state;
 mod tools;
 
@@ -13,8 +15,10 @@ use filmcraft_engine::Session;
 /// The shared Craft AI core types, re-exported so FilmCraft code names one `craft-ai-core`.
 pub use craft_ai_core as core;
 
-pub use budget::{Budget, Caller, Reservation, Work, budget_path, today, work_for};
+pub use budget::{Budget, Caller, Reservation, Work, budget_path, data_dir, set_data_dir_for_tests, today, work_for};
 pub use commands::commands;
+pub use generate::{GenerateRequest, Kind, PendingJob, PlanView};
+pub use sidecar::{Sidecar, read_sidecar};
 pub use state::{AiState, factory, set_factory_for_tests, state};
 pub use tools::{ANIMATE, APP, TOOLS, animate_role};
 
@@ -30,6 +34,7 @@ pub fn install() {
     });
 }
 
-/// Runs each frame and after each headless command. Nothing to do yet: generate jobs (a later
-/// task) are watched here.
-pub fn poll(_s: &mut Session) {}
+/// Runs each frame: imports finished generate jobs (see [`generate::poll`]).
+pub fn poll(s: &mut Session) {
+    generate::poll(s);
+}

@@ -21,8 +21,11 @@ filmcraft-engine = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
 # Same version and features as the upstream Seedance adapter this is derived from.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+filmcraft-project = { workspace = true }
+filmcraft-testkit = { workspace = true }
 tempfile = "3"

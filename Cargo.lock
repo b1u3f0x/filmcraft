@@ -4333,11 +4333,14 @@ dependencies = [
  "craft-ai-media",
  "craft-ai-native",
  "filmcraft-engine",
+ "filmcraft-project",
+ "filmcraft-testkit",
  "log",
  "serde",
  "serde_json",
  "tempfile",
  "ureq",
+ "url",
 ]
 
 [[package]]

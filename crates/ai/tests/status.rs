@@ -20,6 +20,8 @@ const CHILD: &str = "FILMCRAFT_AI_TEST_CHILD";
 /// otherwise by starting the child for test `name` and checking that it ran and passed.
 fn with_ai_dir(name: &str, body: impl FnOnce()) {
     if std::env::var_os(CHILD).is_some() {
+        let dir = std::env::var_os("CRAFT_AI_DIR").filter(|d| !d.is_empty()).expect("CRAFT_AI_DIR must be set in the child");
+        filmcraft_ai::set_data_dir_for_tests(std::path::PathBuf::from(dir).join("data"));
         filmcraft_ai::install();
         body();
         return;

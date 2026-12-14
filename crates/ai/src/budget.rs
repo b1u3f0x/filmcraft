@@ -4,6 +4,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -47,12 +48,29 @@ pub struct Budget {
     pub last_reset_day: i64,
 }
 
-/// Where the budget is kept: `<data dir>/ai-budget.json`, in the same data directory as
-/// FilmCraft's other app data (`filmcraft_engine::autosave::default_data_dir`). When no data
-/// directory can be found, a `FilmCraft` folder in the system temp directory is used.
+/// Where the budget is kept: `<data dir>/ai-budget.json` (see [`data_dir`]).
 pub fn budget_path() -> PathBuf {
-    let dir = filmcraft_engine::autosave::default_data_dir().unwrap_or_else(|| std::env::temp_dir().join("FilmCraft"));
-    dir.join("ai-budget.json")
+    data_dir().join("ai-budget.json")
+}
+
+/// A data folder a test put in place of the real one.
+static TEST_DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Uses `dir` as the data folder from now on (the budget file, and the AI Generated folder of an
+/// unsaved project), so tests never touch the real one.
+#[doc(hidden)]
+pub fn set_data_dir_for_tests(dir: PathBuf) {
+    *TEST_DATA_DIR.lock().unwrap_or_else(PoisonError::into_inner) = Some(dir);
+}
+
+/// FilmCraft's data folder, the one its other app data uses
+/// (`filmcraft_engine::autosave::default_data_dir`). When none can be found, a `FilmCraft` folder
+/// in the system temp directory is used, never the working directory.
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = TEST_DATA_DIR.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+        return dir;
+    }
+    filmcraft_engine::autosave::default_data_dir().unwrap_or_else(|| std::env::temp_dir().join("FilmCraft"))
 }
 
 /// Today as a day number: whole days since 1970-01-01 in UTC.
