@@ -42,6 +42,10 @@ rfd = { workspace = true }
 cpal = { git = "https://github.com/storytold/cpal", rev = "46a1628163deed5c3304e042897cf061df6e6ab1" }
 chrono = { workspace = true, features = ["clock"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The AI layer (ai.* commands); the web build has no AI.
+filmcraft-ai = { workspace = true }
+
 [target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
 # Wait for the opt-in NVDEC Vulkan adapter before creating the window.
 pollster = "1"

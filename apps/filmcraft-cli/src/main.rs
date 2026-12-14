@@ -325,6 +325,8 @@ fn absolute(path: &str) -> String {
 
 #[tokio::main]
 async fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    filmcraft_ai::install();
     // An import or MCP session that touches an empty card-reader slot gets an error, not the
     // system's "No Disk" box (#5328).
     #[cfg(windows)]

@@ -35,6 +35,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # tells two paths to one lock file apart from two lock files (device and inode, volume and file index)
 same-file = "1.0.6"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The AI layer (ai.* commands); the web build has no AI.
+filmcraft-ai = { workspace = true }
+
 [dev-dependencies]
 filmcraft-testkit = { workspace = true }
 tempfile = "3"
