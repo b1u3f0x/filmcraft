@@ -964,7 +964,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // in the background (the app): progress and Cancel; `poll` stores the result
     let label = format!("Transcribe ({} clip{})", work.len(), if work.len() == 1 { "" } else { "s" });
-    let job = crate::narration::new_job(s, label);
+    let job = crate::jobs::new_job(s, label);
     job.progress.total.store(work.len() as u64 * PROGRESS_STEPS, std::sync::atomic::Ordering::Relaxed);
     let results: PendingResults = Arc::default();
     let (prog, res, out) = (job.progress.clone(), job.result.clone(), results.clone());
@@ -972,7 +972,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     let reused = !done.is_empty();
     let stage = Arc::new(std::sync::Mutex::new(None));
     s.transcribe_jobs.push(PendingTranscribe { stage: stage.clone(), job: id, epoch: s.document_epoch, results, bases: done_bases, cached: done, cache, keys });
-    crate::narration::spawn(s, job, false, "filmcraft-transcribe", move || {
+    crate::jobs::spawn(s, job, false, "filmcraft-transcribe", move || {
         let t0 = web_time::Instant::now();
         // the model loads here, in the job: a failure ends the job with its reason
         *lock(&prog.status) = "Loading the speech model".into();
@@ -996,7 +996,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
                     [(_, e), ..] => format!("Transcribed {words} word(s); the audio of {} clips could not be read ({e}, …)", failed.len()),
                 })
             });
-        crate::narration::finish(&prog, &res, r, t0);
+        crate::jobs::finish(&prog, &res, r, t0);
     })?;
     Ok(json!({"job": id, "skipped": skipped, "cached": cached, "errors": unreadable}))
 }
@@ -1712,10 +1712,10 @@ fn download_model(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "model downloads are not available in this build (built without the `speech-download` feature)"));
     }
     // the total is unknown (0) until the job has counted what is missing
-    let job = crate::narration::new_job(s, format!("Downloading {}", m.name));
+    let job = crate::jobs::new_job(s, format!("Downloading {}", m.name));
     let (prog, res) = (job.progress.clone(), job.result.clone());
     let target = asr::models::model_dir(&dir, m).to_string_lossy().to_string();
-    let job_id = crate::narration::spawn(s, job, wait, "filmcraft-speech-download", move || {
+    let job_id = crate::jobs::spawn(s, job, wait, "filmcraft-speech-download", move || {
         let _in_flight = in_flight;
         let t0 = web_time::Instant::now();
         let r = fetch_model(&dir, m, &prog);
@@ -1723,7 +1723,7 @@ fn download_model(s: &mut Session, p: &Value) -> Result<Value> {
             // every file was checked as it was written: a damaged one is replaced
             set_damaged(m.id, false);
         }
-        crate::narration::finish(&prog, &res, r.map(|()| format!("{} installed", m.name)), t0);
+        crate::jobs::finish(&prog, &res, r.map(|()| format!("{} installed", m.name)), t0);
     })?;
     if wait {
         // the job ran here: report its outcome as the command's

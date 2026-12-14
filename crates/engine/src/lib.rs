@@ -24,6 +24,7 @@ pub mod export_tools;
 pub mod graphic_templates;
 pub mod graphics;
 pub mod interchange;
+pub mod jobs;
 pub mod keyboard;
 mod keyframe_move;
 pub mod marker_color_commands;
@@ -597,7 +598,50 @@ pub enum Event {
     RevealInProject(ItemId),
 }
 
+/// A type map of session-scoped state for downstream crates. Not part of the project.
+#[derive(Default)]
+pub struct Extensions(std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send>>);
+
+impl Extensions {
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.get(&std::any::TypeId::of::<T>()).and_then(|b| b.downcast_ref())
+    }
+    pub fn get_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.0.get_mut(&std::any::TypeId::of::<T>()).and_then(|b| b.downcast_mut())
+    }
+    pub fn get_or_insert_with<T: Send + 'static>(&mut self, f: impl FnOnce() -> T) -> &mut T {
+        let b = self.0.entry(std::any::TypeId::of::<T>()).or_insert_with(|| Box::new(f()));
+        // the entry for `TypeId::of::<T>()` always holds a `T`; the fallback only keeps this total
+        match b.downcast_mut::<T>() {
+            Some(t) => t,
+            None => unreachable_slot(),
+        }
+    }
+}
+
+#[allow(clippy::panic)]
+fn unreachable_slot() -> ! {
+    panic!("extension slot holds a different type than its TypeId")
+}
+
+static POLLERS: std::sync::Mutex<Vec<fn(&mut Session)>> = std::sync::Mutex::new(Vec::new());
+
+/// Run `f` at the end of every [`Session::poll_persistence`] (UI frame and headless `execute`).
+/// Registering the same function twice is a no-op.
+pub fn register_poller(f: fn(&mut Session)) {
+    let mut v = POLLERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !v.iter().any(|g| std::ptr::fn_addr_eq(*g, f)) {
+        v.push(f);
+    }
+}
+
+fn extension_pollers() -> Vec<fn(&mut Session)> {
+    POLLERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
 pub struct Session {
+    /// Typed state owned by downstream crates (e.g. the AI layer); see [`Extensions`].
+    pub extensions: Extensions,
     pub project: Arc<Project>,
     /// Runtime identity of the opened project, stable across edits/undo and renewed on replacement.
     pub project_instance: Arc<()>,
@@ -791,6 +835,7 @@ impl Default for Session {
 impl Session {
     pub fn new(services: Arc<dyn Services>) -> Self {
         Self {
+            extensions: Extensions::default(),
             project: Arc::new(Project::new("Untitled")),
             project_instance: Arc::new(()),
             history: History { limit: 200, ..Default::default() },
@@ -943,6 +988,9 @@ impl Session {
         transcript::poll(self);
         export_tools::pump_queue(self, false);
         panels::log_jobs(self);
+        for f in extension_pollers() {
+            f(self);
+        }
         let Some(p) = self.persistence.as_mut() else { return };
         for ev in p.drain_events() {
             match ev {
@@ -1927,3 +1975,5 @@ mod private_temp_dir_tests {
         assert_eq!(d, super::private_temp_dir().unwrap());
     }
 }
+#[cfg(test)]
+mod extension_tests;

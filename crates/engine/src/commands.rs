@@ -90,10 +90,32 @@ macro_rules! query {
     };
 }
 
+static SPECS: OnceLock<Vec<CommandSpec>> = OnceLock::new();
+static EXTRA_SPECS: std::sync::Mutex<Vec<CommandSpec>> = std::sync::Mutex::new(Vec::new());
+
+/// Add commands from a downstream crate (e.g. `ai.*`). Only possible before the first
+/// [`command_specs`] call; a duplicate id (with a built-in or an earlier extra) is refused and
+/// nothing is added.
+pub fn register_extra(specs: Vec<CommandSpec>) -> std::result::Result<(), &'static str> {
+    let mut extras = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if SPECS.get().is_some() {
+        return Err("command registry already built");
+    }
+    let built = build();
+    let taken = |id: &str| built.iter().any(|c| c.id == id) || extras.iter().any(|c| c.id == id);
+    for (i, c) in specs.iter().enumerate() {
+        if taken(c.id) || specs[..i].iter().any(|o| o.id == c.id) {
+            return Err("duplicate command id");
+        }
+    }
+    extras.extend(specs);
+    Ok(())
+}
+
 pub fn command_specs() -> &'static [CommandSpec] {
-    static SPECS: OnceLock<Vec<CommandSpec>> = OnceLock::new();
     SPECS.get_or_init(|| {
         let mut v = build();
+        v.append(&mut EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for c in &mut v {
             c.named = if SELECTION_ONLY.contains(&c.id) { NamedKeys::NONE } else { NamedKeys::from_doc(c.params) };
         }
