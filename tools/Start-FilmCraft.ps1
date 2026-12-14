@@ -1,17 +1,19 @@
 <#
 .SYNOPSIS
-  Start FilmCraft with its control server on, so Claude can work in the open app alongside you.
+  Start the locally built FilmCraft so Claude can work in the open app alongside you.
 
 .DESCRIPTION
-  The control server needs a secret token shared by the app and the MCP bridge
-  (tools/filmcraft-mcp-bridge.cmd, registered in .mcp.json). The token lives in
-  %APPDATA%\FilmCraft\control-token, readable only by your Windows account, and is created
-  on first use. It never goes on a command line, into the repository or into a log.
+  Agents reach the open window through FilmCraft's own agent link: turn it on once in
+  Settings > AI Integrations > "Let AI agents use this window" and select OK. The MCP server
+  registered in .mcp.json (plain `filmcraft-cli mcp`) then finds the window by itself; there is
+  no port or token to set up (docs/agents.md, "Agents in the open window").
+
+  FilmCraft must NOT be started with --control or FILMCRAFT_CONTROL_PORT: a window started that
+  way serves only that channel and `filmcraft-cli mcp` cannot find it.
 
   Any arguments are passed to FilmCraft (a project file, media files, --empty, ...).
 #>
 $ErrorActionPreference = 'Stop'
-$Port = 9886   # not 9876: Blender's MCP add-ons default to that one
 
 $repo = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $repo 'target\release\filmcraft.exe'
@@ -19,19 +21,5 @@ if (-not (Test-Path $exe)) {
     throw "FilmCraft isn't built yet. Run: cargo build --release -p filmcraft -p filmcraft-cli (in $repo)"
 }
 
-$dir = Join-Path $env:APPDATA 'FilmCraft'
-$tokenFile = Join-Path $dir 'control-token'
-if (-not (Test-Path $tokenFile)) {
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    $bytes = New-Object byte[] 32
-    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-    [IO.File]::WriteAllText($tokenFile, $token)
-    # Only the current user can read it.
-    icacls $tokenFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
-}
-
-$env:FILMCRAFT_CONTROL_TOKEN = (Get-Content $tokenFile -Raw).Trim()
-# A person is using this window: take focus and remember the window position as usual.
-$env:FILMCRAFT_INTERACTIVE_CONTROL = '1'
-Start-Process $exe -ArgumentList (@('--control', "$Port") + $args)
+Remove-Item Env:FILMCRAFT_CONTROL_PORT -ErrorAction SilentlyContinue
+if ($args.Count -gt 0) { Start-Process $exe -ArgumentList $args } else { Start-Process $exe }

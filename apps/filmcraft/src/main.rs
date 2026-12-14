@@ -343,10 +343,7 @@ fn main() -> eframe::Result {
     // A panic in a FilmCraft started again for it saved the next mode for the next launch.
     let mut next_saved = false;
     let started = loop {
-        // A control server usually means an agent started this window; `FILMCRAFT_INTERACTIVE_CONTROL`
-        // says a person is using it with an agent alongside (tools/Start-FilmCraft.ps1), so it takes focus.
-        let agent = launch.control.port.is_some() && std::env::var_os(INTERACTIVE_CONTROL).is_none();
-        let mut options = native_options(agent);
+        let mut options = native_options(launch.control.port.is_some());
         // Before eframe creates the wgpu instance (e.g. no OpenGL on Windows, see graphics.rs).
         let mode = lock_graphics(&graphics).mode();
         if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
@@ -429,9 +426,6 @@ fn main() -> eframe::Result {
 fn lock_graphics(graphics: &Mutex<Start>) -> MutexGuard<'_, Start> {
     graphics.lock().unwrap_or_else(|error| error.into_inner())
 }
-
-/// Set (to anything) when a person starts the app with `--control` to work alongside an agent.
-const INTERACTIVE_CONTROL: &str = "FILMCRAFT_INTERACTIVE_CONTROL";
 
 /// The main window's options; built for each start attempt (they hold a one-shot hook).
 /// The suite's start-up policy for `mode` ([`startup::apply`]), and the compositor's optional device
