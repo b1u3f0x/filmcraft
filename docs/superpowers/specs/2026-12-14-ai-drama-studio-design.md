@@ -1,6 +1,6 @@
 # AI in FilmCraft: AI setup, Generate, and Drama Studio
 
-**Date:** 2026-12-14 · **Status:** design, awaiting approval · **Fork:** b1u3f0x/filmcraft (tracks storytold/filmcraft)
+**Date:** 2026-12-14 · **Status:** design, reviewed (builder check done), awaiting approval · **Fork:** b1u3f0x/filmcraft (tracks storytold/filmcraft)
 
 ## 1. Intent
 
@@ -64,6 +64,11 @@ AIDrama Studio (EvoLinkAI/ai-short-drama, Apache-2.0) and Open-AI-Micro-Drama-Ge
   instead (the client has no UI dependency).
 - **Two `craft-ai-core` copies exist** (craft-libs and craft-ai-integrations). FilmCraft uses only
   the craft-ai-integrations one and must not also pull craft-libs' `craft-ai-core`.
+- **Pinned commit** *(designer's call)*: FilmCraft already pulls `craft-ai-agents` from
+  craft-ai-integrations at `d94a359` (through craft-libs' `craft-control`). Pin every craft-ai crate
+  to that same commit so there is one copy and one store format; move to a newer commit only if a
+  needed API is missing, and then move all craft-ai pins together. The store is shared with any
+  other Craft apps installed on the machine; none is required.
 - **Untested providers.** Hosted adapters are tested only against scripted servers; the first real
   run of each is a manual check by the owner with their own key.
 - **Platform.** Windows is the owner's platform and must work; macOS/Linux must still build.
@@ -97,7 +102,13 @@ New crates (workspace members):
 Touch points in existing upstream files (keep each to a few lines):
 
 1. Workspace `Cargo.toml`: members, the craft-ai git dependencies, any extra `[patch]` lines.
-2. Engine command registration: append `filmcraft_ai::commands()` and `filmcraft_drama::commands()`.
+2. Engine hooks *(designer's call, after the builder check)*. The command registry is a static
+   list inside `filmcraft-engine`, and `filmcraft-drama` depends on the engine, so the engine
+   cannot call into it. Add three small, generic hooks to the engine instead: a way for other
+   crates to register extra commands at start-up, an extension slot on `Session` for the AI client
+   and drama state, and a generic job kind whose result is JSON. The desktop app and
+   `filmcraft-cli` register the AI and drama commands at start-up; `filmcraft-web` does not. These
+   hooks are written so they could be offered upstream.
 3. Settings › AI Integrations page (`panels/settings.rs`, `agents_page`): one call that draws the
    AI setup section below the existing agents section.
 4. Project panel: "Generate…" in the New Item menu and the panel's context menu.
@@ -129,6 +140,16 @@ FilmCraft's tools (catalogue ids where they exist; new ones registered by FilmCr
 registers its own provider for "Animate picture" (Seedance image-to-video, first frame and optional
 last frame) through `ProviderFactory::register`, passing the craft-ai conformance checks. Other
 image-to-video services can be added the same way or as a declarative adapter file later.
+
+**Who may start paid work** (owner's decision, 2026-12-14): the person sets an **agent budget**
+in Settings › AI Integrations (a number of images and seconds of video, e.g. 20 images and 60 s;
+default zero, so agents spend nothing until the person sets one). Commands started from the
+window by the person run after the usual confirm. Commands from scripts or agents (CLI, MCP,
+including headless sessions) may spend only within the remaining agent budget; a request that
+would go over it is refused with a message saying how much budget is left, and nothing is sent.
+The budget is used up as work completes and is reset by the person (a "Reset budget" button and
+an optional daily reset). Consent to send data to a service is still given only by the person, in
+the window; an agent cannot grant it, and a tool with no consent yet is refused for agents.
 
 Consent uses the shared ledger: the first time a tool sends data to a service, the person sees
 what is sent (prompt text, which pictures), where, and that it may cost money, and agrees once per
@@ -192,6 +213,13 @@ and ends at an approval point; nothing paid starts until the person approves the
 | 4 | References | Reference sheets per character outfit and plates per location, several candidates, pick one, undo | AIDrama candidates + history |
 | 5 | Shot list | Per scene: shots with type, camera, action, dialogue + emotion, duration; then cinematography notes and acting notes in follow-up passes | AIDrama storyboard plan + cinematographer + acting director |
 | 6 | Voices | Each dialogue line is spoken with the character's local narration voice; line lengths set shot durations | Free and local; timing from audio, not guesses |
+
+**Voices** (owner's decision, 2026-12-14): phase 2 uses FilmCraft's local narration voices only.
+They are US English and take no emotion, so a series' language is English for now and a line's
+emotion is kept in the data (for captions, acting notes and a later voice service) but not spoken.
+The Voices stage offers the one-time natural-voice download (`tts.downloadVoices`, 336 MB) when
+it is missing, and recommends it over the built-in robotic voices. An expressive hosted voice
+service (`audio.generate`, other languages, emotion) is a later phase.
 | 7 | Animatic | Assemble now with still keyframes (or placeholders), voices and captions so the episode can be watched and fixed before any video spend | **New**: neither tool has this |
 | 8 | Keyframes | First frame per shot from *all* characters' references in the shot plus the location plate (Edit image with references); candidates; approve | Micro-Drama used only the first character's reference |
 | 9 | Clips | Approved keyframes are animated (Animate picture); "continues" shots use first+last frame | AIDrama first/last-frame mode |
@@ -206,9 +234,17 @@ that shot's clip, keeping trims, effects and captions.
 focus (over-the-shoulder, reaction shots, profile, wide) for dialogue. *(Designer's call; easy to
 turn off.)*
 
-**Cost control**: before stages 8 and 9 the panel shows how many images/clips will be made, the
-estimated cost where the provider prices it, and a per-run spending cap (default on). The run stops
-at the cap.
+**Cost control** *(designer's call, after the builder check)*: craft-ai can only price some
+providers per result (not by token, not video by the second), so the cap counts **work**, not
+dollars: a per-run limit on the number of images and on seconds of generated video (defaults 40
+images and 120 s of video, editable in the panel). Before stages 8 and 9 the panel shows how many
+images and seconds will be made, plus a dollar estimate when the provider gives one and "price
+unknown" when it doesn't. A run stops at the cap. Text generation (story, shot list) is not capped.
+
+**Re-running a stage after hand edits** *(designer's call)*: re-running the shot list, voices or
+animatic never changes an edited sequence. It builds a new sequence named
+`<Episode> v<n>` and leaves the old one untouched. Only "Regenerate shot" changes the
+current sequence, by swapping that one clip's media in place.
 
 **UI sketch** (Window ▸ Drama Studio, dockable):
 
@@ -252,7 +288,8 @@ validated; a malformed answer is retried once, then shown as an error with the r
 1. **AI setup + Generate** (features 1–2, including the Animate picture provider).
 2. **Drama Studio to the animatic** (stages 1–7): useful with zero video spend.
 3. **Keyframes, clips, finish** (stages 8–10).
-4. **Later**: lip sync via a hosted service, silence removal, auto-reframe, caption translation.
+4. **Later**: lip sync via a hosted service, expressive and multilingual voices via a hosted
+   service, silence removal, auto-reframe, caption translation.
 
 ## 8. Left to the builder
 
