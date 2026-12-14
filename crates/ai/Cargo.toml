@@ -1,0 +1,22 @@
+[package]
+name = "filmcraft-ai"
+description = "FilmCraft's AI layer: wraps the shared Craft AI client with FilmCraft's providers, budget, sidecar metadata and ai.* commands (native only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-ai-client = { workspace = true }
+craft-ai-core = { workspace = true }
+craft-ai-features = { workspace = true }
+craft-ai-media = { workspace = true }
+filmcraft-engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
