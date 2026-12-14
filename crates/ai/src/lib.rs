@@ -1,5 +1,6 @@
 //! FilmCraft's AI layer, built on the shared Craft AI crates (native only; the web build has no AI).
 
+pub mod budget;
 mod commands;
 pub mod seedance;
 mod state;
@@ -12,6 +13,7 @@ use filmcraft_engine::Session;
 /// The shared Craft AI core types, re-exported so FilmCraft code names one `craft-ai-core`.
 pub use craft_ai_core as core;
 
+pub use budget::{Budget, Caller, Reservation, Work, budget_path, today, work_for};
 pub use commands::commands;
 pub use state::{AiState, factory, set_factory_for_tests, state};
 pub use tools::{ANIMATE, APP, TOOLS, animate_role};

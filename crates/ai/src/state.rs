@@ -6,6 +6,7 @@ use craft_ai_client::{AiClient, AppTools, ProviderFactory};
 use craft_ai_core::{AppId, ConsentLedger};
 use filmcraft_engine::Session;
 
+use crate::budget::{Budget, budget_path};
 use crate::tools::{APP, ensure_animate};
 
 /// FilmCraft's AI state, one per [`Session`]; get it with [`state`].
@@ -18,6 +19,8 @@ pub struct AiState {
     /// Set by `ai.openGenerate` for the UI: `Some(bin)` opens Generate… for that bin (`None` bin
     /// = the default one). The UI takes it.
     pub open_generate: Option<Option<u64>>,
+    /// What agents may spend, loaded from `ai-budget.json` in the data folder (zero when none).
+    pub budget: Budget,
 }
 
 impl AiState {
@@ -39,7 +42,7 @@ impl AiState {
                 (Err(why), ConsentLedger::default())
             }
         };
-        Self { tools, ledger, open_generate: None }
+        Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()) }
     }
 }
 
