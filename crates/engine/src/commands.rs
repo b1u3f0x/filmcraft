@@ -114,8 +114,11 @@ pub fn register_extra(specs: Vec<CommandSpec>) -> std::result::Result<(), &'stat
 
 pub fn command_specs() -> &'static [CommandSpec] {
     SPECS.get_or_init(|| {
+        // hold the extras lock for the whole init: a concurrent `register_extra` then waits and
+        // sees `SPECS` set (Err) instead of pushing specs nothing will ever read
+        let mut extras = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut v = build();
-        v.append(&mut EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        v.append(&mut extras);
         for c in &mut v {
             c.named = if SELECTION_ONLY.contains(&c.id) { NamedKeys::NONE } else { NamedKeys::from_doc(c.params) };
         }
