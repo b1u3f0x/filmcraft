@@ -90,3 +90,16 @@ fn work_for_tools() {
     assert_eq!(work_for("generate-video", None), Work { images: 0, video_seconds: 5 });
     assert_eq!(work_for("animate-picture", Some(8)), Work { images: 0, video_seconds: 8 });
 }
+
+#[test]
+fn stale_reservations_are_dropped_on_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("ai-budget.json");
+    let mut b = Budget { images: 2, video_seconds: 10, ..Budget::default() };
+    let _held = b.reserve(Caller::Agent, Work { images: 2, video_seconds: 10 }, 0).unwrap();
+    assert!(b.reserve(Caller::Agent, ONE_IMAGE, 0).is_err());
+    b.save(&p).unwrap();
+    let mut loaded = Budget::load(&p);
+    assert_eq!(loaded.reserved, Work::default());
+    assert!(loaded.reserve(Caller::Agent, Work { images: 2, video_seconds: 10 }, 0).is_ok());
+}

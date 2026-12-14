@@ -68,9 +68,13 @@ pub fn work_for(tool: &str, seconds: Option<u32>) -> Work {
 }
 
 impl Budget {
-    /// Reads the budget; a missing or unreadable file gives the zero default.
+    /// Reads the budget; a missing or unreadable file gives the zero default. Holds for jobs in
+    /// flight are not kept across a restart (a crash would leave them stuck), so `reserved` is
+    /// always zero after loading.
     pub fn load(path: &Path) -> Budget {
-        fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut b: Budget = fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        b.reserved = Work::default();
+        b
     }
 
     /// Writes the budget to a temporary file next to `path`, then renames it into place.
