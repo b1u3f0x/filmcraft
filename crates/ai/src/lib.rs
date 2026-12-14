@@ -1,6 +1,7 @@
 //! FilmCraft's AI layer, built on the shared Craft AI crates (native only; the web build has no AI).
 
 mod commands;
+pub mod seedance;
 mod state;
 mod tools;
 

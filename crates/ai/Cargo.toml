@@ -14,12 +14,15 @@ craft-ai-client = { workspace = true }
 craft-ai-core = { workspace = true }
 craft-ai-features = { workspace = true }
 craft-ai-media = { workspace = true }
-# The shared store `ToolDesk::register_tool` writes to; same pinned commit as the other craft-ai crates.
-craft-ai-native = { git = "https://github.com/storytold/craft-ai-integrations", rev = "d94a3593adcff504eaaad9e5aee4c84fd2f07a72" }
+craft-ai-http = { workspace = true }
+# The shared store `ToolDesk::register_tool` writes to.
+craft-ai-native = { workspace = true }
 filmcraft-engine = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Same version and features as the upstream Seedance adapter this is derived from.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tempfile = "3"

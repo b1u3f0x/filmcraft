@@ -4329,6 +4329,7 @@ dependencies = [
  "craft-ai-client",
  "craft-ai-core",
  "craft-ai-features",
+ "craft-ai-http",
  "craft-ai-media",
  "craft-ai-native",
  "filmcraft-engine",
@@ -4336,6 +4337,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]

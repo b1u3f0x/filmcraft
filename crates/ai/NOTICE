@@ -1,0 +1,6 @@
+FilmCraft AI (crates/ai)
+
+crates/ai/src/seedance.rs is derived from the Seedance adapter (`craft-ai-seedance`) in
+storytold/craft-ai-integrations (https://github.com/storytold/craft-ai-integrations), licensed
+MIT OR Apache-2.0. FilmCraft's copy adds start and end pictures, aspect and length, and task
+cancellation. The upstream copyright and licence terms apply to the derived parts.

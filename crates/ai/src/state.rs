@@ -48,9 +48,12 @@ pub fn state(s: &mut Session) -> &mut AiState {
     s.extensions.get_or_insert_with(AiState::load)
 }
 
-/// FilmCraft's provider factory: the standard adapters (Task 4 adds FilmCraft's Seedance one).
+/// FilmCraft's provider factory: the standard adapters, with FilmCraft's own Seedance adapter in
+/// place of the built-in one (same name, so saved connections keep working).
 pub fn factory() -> ProviderFactory {
-    ProviderFactory::standard()
+    let mut f = ProviderFactory::standard();
+    f.register("seedance", crate::seedance::build);
+    f
 }
 
 type MakeFactory = Box<dyn Fn() -> ProviderFactory + Send + Sync>;
