@@ -91,16 +91,18 @@ macro_rules! query {
 }
 
 static SPECS: OnceLock<Vec<CommandSpec>> = OnceLock::new();
-static EXTRA_SPECS: std::sync::Mutex<Vec<CommandSpec>> = std::sync::Mutex::new(Vec::new());
+/// Extras still being accepted; `None` once registry init has taken them (set under the lock, so
+/// a late `register_extra` can never push specs nothing will read).
+static EXTRA_SPECS: std::sync::Mutex<Option<Vec<CommandSpec>>> = std::sync::Mutex::new(Some(Vec::new()));
 
 /// Add commands from a downstream crate (e.g. `ai.*`). Only possible before the first
 /// [`command_specs`] call; a duplicate id (with a built-in or an earlier extra) is refused and
 /// nothing is added.
 pub fn register_extra(specs: Vec<CommandSpec>) -> std::result::Result<(), &'static str> {
-    let mut extras = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if SPECS.get().is_some() {
+    let mut guard = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(extras) = guard.as_mut() else {
         return Err("command registry already built");
-    }
+    };
     let built = build();
     let taken = |id: &str| built.iter().any(|c| c.id == id) || extras.iter().any(|c| c.id == id);
     for (i, c) in specs.iter().enumerate() {
@@ -114,11 +116,10 @@ pub fn register_extra(specs: Vec<CommandSpec>) -> std::result::Result<(), &'stat
 
 pub fn command_specs() -> &'static [CommandSpec] {
     SPECS.get_or_init(|| {
-        // hold the extras lock for the whole init: a concurrent `register_extra` then waits and
-        // sees `SPECS` set (Err) instead of pushing specs nothing will ever read
-        let mut extras = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut v = build();
-        v.append(&mut extras);
+        // closing the extras under the lock: later `register_extra` calls see `None` and fail
+        let extras = EXTRA_SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        v.extend(extras.unwrap_or_default());
         for c in &mut v {
             c.named = if SELECTION_ONLY.contains(&c.id) { NamedKeys::NONE } else { NamedKeys::from_doc(c.params) };
         }
