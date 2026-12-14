@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use craft_ai_core::conformance::{run_cancel, run_lifecycle, run_rejects, run_unknown_job};
-use craft_ai_core::{ErrorKind, InputRole, JobState, ModelId, Payload, Provider, Request, SecretString, capability::CapabilityId};
+use craft_ai_core::{ErrorKind, Event, InputRole, JobState, ModelId, Payload, Provider, Request, SecretString, capability::CapabilityId};
 use filmcraft_ai::seedance::{FilmcraftSeedance, MODEL, SeedanceConfig};
 use serde_json::{Value, json};
 
@@ -26,6 +26,12 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(true, true)
+    }
+
+    /// `finishes`: whether a task ever succeeds (else it stays running). `delete_ok`: whether
+    /// ModelArk accepts a delete (else it answers 409, as for a running task).
+    fn start_with(finishes: bool, delete_ok: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
@@ -68,7 +74,7 @@ impl Server {
                     };
                     let reply = match (method.as_str(), path.as_str()) {
                         ("POST", "/v3/contents/generations/tasks") => json!({"id": "cgt-1"}),
-                        ("GET", "/v3/contents/generations/tasks/cgt-1") if polls < 2 => {
+                        ("GET", "/v3/contents/generations/tasks/cgt-1") if !finishes || polls < 2 => {
                             json!({"id": "cgt-1", "status": "running"})
                         }
                         ("GET", "/v3/contents/generations/tasks/cgt-1") => json!({
@@ -78,7 +84,13 @@ impl Server {
                         ("DELETE", _) => json!({}),
                         _ => json!({}),
                     };
-                    let status = if path.contains("cgt-1") || method == "POST" || method == "DELETE" { "200 OK" } else { "404 Not Found" };
+                    let status = if method == "DELETE" && !delete_ok {
+                        "409 Conflict"
+                    } else if path.contains("cgt-1") || method == "POST" || method == "DELETE" {
+                        "200 OK"
+                    } else {
+                        "404 Not Found"
+                    };
                     let text = reply.to_string();
                     let _ = write!(
                         stream,
@@ -204,7 +216,6 @@ fn lifecycle_cancel_unknown_and_rejects_conform() {
     let p = s.provider();
     let done = run_lifecycle(&p, &model(), &base()).unwrap();
     assert_eq!(done.state, JobState::Succeeded);
-    run_cancel(&p, &model(), &base()).unwrap();
     run_unknown_job(&p).unwrap();
     let mask = base().with_input(InputRole::Mask, png(1));
     run_rejects(&p, &model(), &mask, ErrorKind::Unsupported).unwrap();
@@ -215,4 +226,36 @@ fn a_remote_address_other_than_modelark_is_refused() {
     let key = || SecretString::new("k");
     assert!(FilmcraftSeedance::new(SeedanceConfig::new("https://evil.example/api/v3", key())).is_err());
     assert!(FilmcraftSeedance::new(SeedanceConfig::new("https://ark.ap-southeast.bytepluses.com/api/v3", key())).is_ok());
+}
+
+#[test]
+fn cancel_conforms_while_the_task_keeps_running() {
+    let s = Server::start_with(false, true);
+    run_cancel(&s.provider(), &model(), &base()).unwrap();
+}
+
+#[test]
+fn cancel_deletes_the_task_and_the_next_poll_is_cancelled() {
+    let s = Server::start_with(false, true);
+    let p = s.provider();
+    let job = p.submit(&model(), &base()).unwrap();
+    assert!(matches!(p.poll(&job).unwrap().state, JobState::Running { .. }));
+    p.cancel(&job).unwrap();
+    assert!(s.requests().iter().any(|r| r.method == "DELETE" && r.path == "/v3/contents/generations/tasks/cgt-1"));
+    let snap = p.poll(&job).unwrap();
+    assert_eq!(snap.state, JobState::Cancelled);
+    assert!(snap.events.is_empty(), "no warning when the delete worked");
+}
+
+#[test]
+fn a_refused_delete_still_cancels_but_warns_once() {
+    let s = Server::start_with(false, false);
+    let p = s.provider();
+    let job = p.submit(&model(), &base()).unwrap();
+    p.poll(&job).unwrap();
+    p.cancel(&job).unwrap();
+    let first = p.poll(&job).unwrap();
+    assert_eq!(first.state, JobState::Cancelled);
+    assert!(first.events.iter().any(|e| matches!(e, Event::Notice { message } if message.contains("charged"))), "{:?}", first.events);
+    assert!(p.poll(&job).unwrap().events.is_empty());
 }

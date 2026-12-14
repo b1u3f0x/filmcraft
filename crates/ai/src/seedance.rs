@@ -71,6 +71,8 @@ impl SeedanceConfig {
 struct Job {
     remote_id: String,
     snapshot: JobSnapshot,
+    /// A warning for the first poll after a cancel the provider did not honour.
+    notice: Option<String>,
 }
 
 /// The FilmCraft Seedance provider.
@@ -216,17 +218,20 @@ impl Provider for FilmcraftSeedance {
             .filter(|s| !s.is_empty() && s.len() <= 96 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
             .ok_or_else(|| AiError::new(ErrorKind::Provider, "ModelArk task ID is invalid"))?;
         let id = JobId::new(format!("ark-{remote}")).map_err(|_| AiError::new(ErrorKind::Provider, "ModelArk task ID cannot be represented"))?;
-        self.lock()?.insert(id.clone(), Job { remote_id: remote.to_owned(), snapshot: JobSnapshot::new(JobState::Queued) });
+        self.lock()?.insert(id.clone(), Job { remote_id: remote.to_owned(), snapshot: JobSnapshot::new(JobState::Queued), notice: None });
         Ok(id)
     }
 
     fn poll(&self, id: &JobId) -> Result<JobSnapshot, AiError> {
         let (remote, prior) = {
-            let jobs = self.lock()?;
-            let job = jobs.get(id).ok_or_else(|| AiError::invalid("unknown Seedance job"))?;
+            let mut jobs = self.lock()?;
+            let job = jobs.get_mut(id).ok_or_else(|| AiError::invalid("unknown Seedance job"))?;
             if job.snapshot.state.is_terminal() {
                 let mut stable = job.snapshot.clone();
                 stable.events.clear();
+                if let Some(message) = job.notice.take() {
+                    stable.events.push(Event::Notice { message });
+                }
                 return Ok(stable);
             }
             (job.remote_id.clone(), job.snapshot.state.clone())
@@ -269,8 +274,8 @@ impl Provider for FilmcraftSeedance {
         Ok(snap)
     }
 
-    /// Asks ModelArk to delete the task (it only drops a task still waiting), and stops tracking
-    /// it either way: the job reads as cancelled from now on, so nothing is imported from it.
+    /// Asks ModelArk to delete the task (it only drops a task still waiting), and marks the job
+    /// cancelled either way, warning once on the next poll if the delete failed: the job reads as cancelled from now on, so nothing is imported from it.
     fn cancel(&self, id: &JobId) -> Result<(), AiError> {
         let remote = {
             let jobs = self.lock()?;
@@ -280,12 +285,16 @@ impl Provider for FilmcraftSeedance {
             }
             job.remote_id.clone()
         };
-        // Best effort: a running task cannot be deleted, and the answer changes nothing here.
-        let _ = self.http.delete(&format!("{TASKS}/{remote}"));
+        // A running task cannot be deleted. The job still reads as cancelled here, but the person
+        // is told once that the provider may go on (and charge).
+        let stopped = self.http.delete(&format!("{TASKS}/{remote}")).is_ok();
         if let Some(job) = self.lock()?.get_mut(id)
             && !job.snapshot.state.is_terminal()
         {
             job.snapshot = JobSnapshot::new(JobState::Cancelled);
+            if !stopped {
+                job.notice = Some("ModelArk could not stop the running task; it may still be charged".to_owned());
+            }
         }
         Ok(())
     }
