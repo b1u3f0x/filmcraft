@@ -13,13 +13,18 @@
 //!
 //! What the person approves is what was drawn: a request to open never replaces a dialog that is
 //! already open (it is dropped), Make and Allow are refused in the pass a dialog first appears,
-//! the fields are locked while the consent prompt is open, and the start picture's full path is
-//! shown, since that file is uploaded.
+//! the fields are locked while the consent prompt is open, and the full path of the start picture
+//! and of any end picture is shown, since those files are uploaded (an end picture is dropped
+//! when the start picture changes, so none the person can't see is sent).
+//!
+//! Shape and length are clip settings, and are offered only while the chosen service takes them
+//! (FilmCraft's Seedance); otherwise the dialog says the service sets them and they are not sent.
 //!
 //! Automation keys: `ai.generate` (the dialog), `ai.generate.kind`, `.prompt`, `.start`, `.shape`,
-//! `.length`, `.startPath`, `.model`, `.setup` (Set up AI…, when the tool can't run), `.takes`, `.estimate`,
-//! `.cancel`, `.make`, `.message`, `.consent` (the prompt's heading); `ai.jobs` (the progress card)
-//! and `ai.jobs.<job>`.
+//! `.length`, `.byService` (shape and length set by the service), `.startPath`, `.endPath`,
+//! `.model`, `.setup` (Set up AI…, when the tool can't run), `.takes`, `.estimate`, `.cancel`,
+//! `.make`, `.message`, `.consent` (the prompt's heading); `ai.jobs` (the progress card) and
+//! `ai.jobs.<job>`.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -306,6 +311,8 @@ fn body(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> Opt
             Some(Ok(view)) => view.estimate.as_ref().map(craft_ai_egui::text::cost_text).unwrap_or_default(),
             _ => String::new(),
         };
+        // the estimate is for one take; Make starts them all
+        let estimate = if f.variations > 1 && !estimate.is_empty() { tlf!("{cost} per take × {n}", cost = estimate, n = f.variations) } else { estimate };
         Text::new(UiLabel::from(estimate)).automation_key("ai.generate.estimate").show(ui);
         if Button::new(tl!("Cancel")).automation_key("ai.generate.cancel").show(ui).clicked() {
             action = Some(Action::Close);
@@ -359,15 +366,24 @@ fn fields(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> O
             }
         });
     }
-    ui.horizontal(|ui| {
-        Text::new(tl!("Shape")).show(ui);
-        let shapes: Vec<_> = SHAPES.iter().map(|s| Entry::new((*s).to_owned(), (*s).to_owned()).key(s.replace(':', "x"))).collect();
-        if let Some(shape) =
-            Select::new(tl!("Shape"), Bind::given(f.aspect.clone()), &shapes).automation_key("ai.generate.shape").show(ui).value().cloned().filter(|_| person)
-        {
-            f.aspect = shape;
-        }
-        if f.kind == Kind::Clip {
+    // A picture's shape is never sent, so it is not offered; a clip's only to a service that
+    // takes it.
+    let by_service = matches!(&f.plan, Some(Ok(view)) if !view.shape_and_length);
+    if f.kind == Kind::Clip && by_service {
+        Text::new(tl!("Shape and length: set by the service")).shade(Shade::Muted).automation_key("ai.generate.byService").show(ui);
+    } else if f.kind == Kind::Clip {
+        ui.horizontal(|ui| {
+            Text::new(tl!("Shape")).show(ui);
+            let shapes: Vec<_> = SHAPES.iter().map(|s| Entry::new((*s).to_owned(), (*s).to_owned()).key(s.replace(':', "x"))).collect();
+            if let Some(shape) = Select::new(tl!("Shape"), Bind::given(f.aspect.clone()), &shapes)
+                .automation_key("ai.generate.shape")
+                .show(ui)
+                .value()
+                .cloned()
+                .filter(|_| person)
+            {
+                f.aspect = shape;
+            }
             Text::new(tl!("Length")).show(ui);
             let lengths: Vec<_> = LENGTHS.map(|n| Entry::new(n, tlf!("{n} s", n = n)).key(n.to_string())).collect();
             if let Some(n) =
@@ -375,12 +391,17 @@ fn fields(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> O
             {
                 f.seconds = n;
             }
-        }
-    });
-    if let Some(start) = f.start.as_ref().filter(|_| f.kind == Kind::Clip) {
-        // the whole path: this file is uploaded
+        });
+    }
+    // the whole paths: these files are uploaded
+    let req = f.request();
+    if let Some(start) = &req.start {
         let sends = tlf!("Sends {path}", path = start.display());
         Text::new(UiLabel::from(sends)).shade(Shade::Muted).automation_key("ai.generate.startPath").show(ui);
+    }
+    if let Some(end) = &req.end {
+        let sends = tlf!("Sends {path} as the last frame", path = end.display());
+        Text::new(UiLabel::from(sends)).shade(Shade::Muted).automation_key("ai.generate.endPath").show(ui);
     }
     action
 }
@@ -406,7 +427,11 @@ fn start_select(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool
             f.start = None;
             f.end = None;
         }
-        Some(SELECTED) => f.start = other.map(Path::to_path_buf),
+        Some(SELECTED) => {
+            // an end picture went with the old start: it is not sent with another
+            f.start = other.map(Path::to_path_buf);
+            f.end = None;
+        }
         Some(FILE) => return Some(Action::PickFile),
         _ => {}
     }
@@ -440,7 +465,9 @@ fn pick_start(app: &mut FilmcraftApp) {
         let Picked::Paths(paths) = picked else { return };
         let Some(path) = paths.into_iter().next() else { return };
         if let Some(form) = app.session.extensions.get_mut::<GenerateUi>().and_then(|g| g.form.as_mut()) {
+            // an end picture went with the old start: it is not sent with another
             form.start = Some(path);
+            form.end = None;
         }
     });
 }
@@ -453,10 +480,8 @@ fn make(app: &mut FilmcraftApp, g: &mut GenerateUi) {
     match generate::plan(&mut app.session, &req) {
         Err(why) => form.message = why,
         Ok(view) if view.needs_consent => form.consent = Some(Consent { request: req, view, prompt: ConsentPromptState::default() }),
-        Ok(view) => {
-            let ledger = filmcraft_ai::state(&mut app.session).ledger.clone();
-            start_takes(app, g, req, view.estimate, ledger, None);
-        }
+        // the plan read the OK on file; each take checks it again as it starts
+        Ok(view) => start_takes(app, g, req, view.estimate, None, None),
     }
 }
 
@@ -476,6 +501,8 @@ fn consent(app: &mut FilmcraftApp, g: &mut GenerateUi, choice: TimedConsentChoic
         return;
     };
     let ai = filmcraft_ai::state(&mut app.session);
+    // Agreed on the OK on file now, so saving it never brings back one withdrawn elsewhere.
+    ai.ledger = generate::saved_ledger(ai);
     let for_job = ai.ledger.agree(&c.view.disclosure, term, now_secs());
     let mut note = None;
     if term.remembers() {
@@ -487,25 +514,26 @@ fn consent(app: &mut FilmcraftApp, g: &mut GenerateUi, choice: TimedConsentChoic
             note = Some(tlf!("Your OK could not be saved, so FilmCraft will ask again next time: {why}", why = why));
         }
     }
-    start_takes(app, g, c.request, c.view.estimate, for_job, note);
+    start_takes(app, g, c.request, c.view.estimate, Some(for_job), note);
 }
 
-/// Starts the dialog's takes as the person's jobs. Once one runs the dialog closes (a second Make
-/// would pay again); `note` and any take that could not start go to the status line. When none
-/// starts, the dialog stays open with the reason.
+/// Starts the dialog's takes as the person's jobs, with the OK the prompt just gave (`None`: the
+/// OK on file). Once one runs the dialog closes (a second Make would pay again); `note` and any
+/// take that could not start go to the status line. When none starts, the dialog stays open with
+/// the reason.
 fn start_takes(
     app: &mut FilmcraftApp,
     g: &mut GenerateUi,
     req: GenerateRequest,
     estimate: Option<CostEstimate>,
-    ledger: craft_ai_core::ConsentLedger,
+    ledger: Option<craft_ai_core::ConsentLedger>,
     note: Option<String>,
 ) {
     let Some(form) = g.form.as_mut() else { return };
     let mut started = 0;
     let mut failed = None;
     for _ in 0..form.variations {
-        match generate::start(&mut app.session, req.clone(), Caller::Person, Some(ledger.clone())) {
+        match generate::start(&mut app.session, req.clone(), Caller::Person, ledger.clone()) {
             Ok(job) => {
                 g.jobs.push(Started { job, estimate: estimate.clone() });
                 started += 1;

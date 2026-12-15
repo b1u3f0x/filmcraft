@@ -27,9 +27,15 @@ pub struct Sidecar {
     pub start: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<PathBuf>,
-    pub aspect: String,
+    /// The shape sent; absent when none was (pictures, services that pick it themselves).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<String>,
+    /// The clip length sent; absent as `aspect`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u32>,
+    /// The item this one is another take of (an id in the project it was made for).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regenerate_of: Option<u64>,
     /// Unix seconds.
     pub created: u64,
 }
@@ -74,7 +80,7 @@ pub fn request_for_item(s: &Session, item: u64) -> Result<GenerateRequest, Strin
         prompt: side.prompt,
         start: side.start,
         end: side.end,
-        aspect: side.aspect,
+        aspect: side.aspect.unwrap_or_else(|| crate::generate::DEFAULT_ASPECT.to_owned()),
         seconds: side.seconds,
         bin,
         regenerate_of: Some(item),

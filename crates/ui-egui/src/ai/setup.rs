@@ -79,7 +79,8 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
     let person = !app.synthetic_pass;
     let mut setup = std::mem::take(app.session.extensions.get_or_insert_with(SetupUi::default));
     let pass = ui.ctx().cumulative_pass_nr();
-    if setup.last_pass.is_none_or(|last| pass > last.saturating_add(1)) {
+    let shown_again = setup.last_pass.is_none_or(|last| pass > last.saturating_add(1));
+    if shown_again {
         // shown again after it was away: read the statuses and the history afresh
         setup.rows = None;
         setup.log = None;
@@ -90,6 +91,10 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
         super::release_focus(ui, setup.last_rect);
     }
     let ai = filmcraft_ai::state(&mut app.session);
+    if shown_again {
+        // what agents spent meanwhile, here or in another FilmCraft process
+        ai.budget = Budget::load(&filmcraft_ai::budget_path());
+    }
     // The Settings window may draw the page more than once in a pass to measure it, a little off
     // where the real draw lands. Those drawings get their own ids (craft-ai's widgets are plain
     // egui ones, which would clash otherwise) and act on nothing.
@@ -290,6 +295,8 @@ fn count_field(ui: &mut Ui, label: &str, key: &str, value: u32) -> Option<u32> {
 }
 
 /// The agent budget: what scripts and agents may spend, saved to `ai-budget.json` on each change.
+/// A change is applied to the file read fresh under its lock (as agents' reservations are), so
+/// what another FilmCraft process spent meanwhile is kept.
 fn budget(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
     title(ui, tl!("Agent budget"));
     muted(ui, tl!("What AI agents and scripts may generate without asking you. What you generate yourself does not count."));
@@ -301,8 +308,10 @@ fn budget(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
         next.video_seconds = n;
     }
     muted(ui, &tlf!("Used: {images} pictures, {seconds} s", images = next.used_images, seconds = next.used_video_seconds));
+    let mut reset = false;
     if Button::new(tl!("Reset budget")).automation_key("settings.ai.budget.reset").show(ui).clicked() {
         next.reset(filmcraft_ai::today());
+        reset = true;
     }
     if let Some(on) =
         Checkbox::new(Bind::given(next.daily_reset)).label(tl!("Reset every day")).automation_key("settings.ai.budget.daily").show(ui).value().copied()
@@ -316,9 +325,25 @@ fn budget(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
         s.message = only_the_person();
         return false;
     }
-    ai.budget = next;
-    if let Err(e) = ai.budget.save(&filmcraft_ai::budget_path()) {
-        s.message = tlf!("The budget could not be saved: {error}", error = e);
+    let before = ai.budget.clone();
+    let today = filmcraft_ai::today();
+    let saved = Budget::update(&filmcraft_ai::budget_path(), |b| {
+        if next.images != before.images {
+            b.images = next.images;
+        }
+        if next.video_seconds != before.video_seconds {
+            b.video_seconds = next.video_seconds;
+        }
+        if next.daily_reset != before.daily_reset {
+            b.daily_reset = next.daily_reset;
+        }
+        if reset {
+            b.reset(today);
+        }
+    });
+    match saved {
+        Ok((b, ())) => ai.budget = b,
+        Err(e) => s.message = tlf!("The budget could not be saved: {error}", error = e),
     }
     true
 }

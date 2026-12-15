@@ -34,7 +34,7 @@ use filmcraft_time::{Tick, TimeRange};
 use filmcraft_tts as tts;
 
 use crate::commands::{CommandSpec, always, bad, has_seq, str_p, time_p, u64_p};
-use crate::jobs::{finish, new_job, spawn};
+pub(crate) use crate::jobs::{finish, new_job, spawn};
 use crate::{EngineError, Result, Session};
 
 /// Item name prefix of generated narrations.

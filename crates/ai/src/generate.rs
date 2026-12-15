@@ -3,11 +3,16 @@
 //!
 //! Invariants:
 //! - Agents need the person's OK already saved, and a budget reservation, before anything is
-//!   sent. The reservation is taken on the session thread before the job thread starts, so two
-//!   requests back to back cannot both pass the last of the budget.
-//! - A job that reached the service is charged even when it then fails, is cancelled or its
-//!   result cannot be saved (the service may bill). Only a job that sent nothing is released.
-//! - Only whole files are imported. A failed or cancelled job deletes every file it wrote.
+//!   sent. The reservation is charged to `ai-budget.json` (read fresh and saved under a lock
+//!   shared by every FilmCraft process) on the session thread before the job thread starts, so
+//!   two requests, in this process or another, cannot both pass the last of the budget, and a
+//!   process that exits mid-job leaves the work counted.
+//! - A job that reached the service stays charged even when it then fails, is cancelled or its
+//!   result cannot be saved (the service may bill). Only a job that sent nothing is given back.
+//! - Only whole files are imported: a result is written under a `.part` name and renamed when
+//!   complete. A failed or cancelled job deletes every file it wrote.
+//! - A result is imported only into the project that was open when the job started; when another
+//!   project replaced it, the file and its sidecar stay on disk and the job says where.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +27,7 @@ use filmcraft_engine::project::{BinEntry, BinId};
 use serde_json::json;
 
 use crate::budget::{Budget, Caller, Reservation, Work, budget_path, data_dir, today, work_for};
+use crate::seedance::NAME as SEEDANCE;
 use crate::seedance::{ASPECTS, MAX_SECONDS, MIN_SECONDS, PARAM_ASPECT, PARAM_SECONDS};
 use crate::sidecar::{Sidecar, VERSION, write_sidecar};
 use crate::state::{AiState, current_factory, state};
@@ -29,6 +35,8 @@ use crate::tools::{ANIMATE, APP};
 
 /// The bin results go to when the request names none.
 pub const BIN: &str = "AI Generated";
+/// The shape when none is given (`ai.generate`, a sidecar without one).
+pub const DEFAULT_ASPECT: &str = "9:16";
 /// Clip length when the request gives none.
 pub const DEFAULT_SECONDS: u32 = 5;
 /// The longest a job is waited for before it is asked to stop.
@@ -58,8 +66,22 @@ pub struct GenerateRequest {
     pub seconds: Option<u32>,
     /// The bin to import into (the AI Generated bin when `None` or gone).
     pub bin: Option<u64>,
-    /// The item this one is another take of.
+    /// The item this one is another take of (kept in the sidecar).
     pub regenerate_of: Option<u64>,
+}
+
+impl GenerateRequest {
+    /// The same request with the start and end pictures made absolute (against the working
+    /// directory), so a sidecar never keeps a relative path.
+    #[must_use]
+    pub fn with_absolute_paths(mut self) -> Self {
+        for p in [&mut self.start, &mut self.end].into_iter().flatten() {
+            if let Ok(abs) = std::path::absolute(&*p) {
+                *p = abs;
+            }
+        }
+        self
+    }
 }
 
 /// What a request would do. Nothing has been sent.
@@ -76,6 +98,9 @@ pub struct PlanView {
     pub needs_consent: bool,
     /// What it costs from the agent budget.
     pub work: Work,
+    /// True when the shape and length are sent: only clips, and only to a service that takes
+    /// them (FilmCraft's Seedance). Otherwise the service picks them.
+    pub shape_and_length: bool,
 }
 
 /// What the job thread hands back: the saved files, or why there are none.
@@ -94,6 +119,11 @@ pub struct PendingJob {
     pub service: String,
     pub model: String,
     pub started: Instant,
+    /// `Session::document_epoch` when the job started: the result is imported only into that
+    /// project.
+    pub epoch: u64,
+    /// The shape and length were sent (see [`PlanView::shape_and_length`]).
+    pub shape_and_length: bool,
 }
 
 /// A finished job, as `ai.jobs` reports it.
@@ -135,19 +165,32 @@ fn plan_inner(s: &mut Session, req: &GenerateRequest) -> Result<(Plan, PlanView)
         for picture in [&req.start, &req.end].into_iter().flatten() {
             request = request.with_input(InputRole::Source, inline_picture(picture)?);
         }
-        request = request.with_param(PARAM_ASPECT, json!(req.aspect)).with_param(PARAM_SECONDS, json!(req.seconds.unwrap_or(DEFAULT_SECONDS)));
     }
-    let plan = tools.plan(tool, request)?;
+    let mut plan = tools.plan(tool, request.clone())?;
+    // Shape and length go only to a service known to take them; others refuse unknown params.
+    let shape_and_length = req.kind == Kind::Clip && takes_shape_and_length(plan.provider());
+    if shape_and_length {
+        request = request.with_param(PARAM_ASPECT, json!(req.aspect)).with_param(PARAM_SECONDS, json!(req.seconds.unwrap_or(DEFAULT_SECONDS)));
+        plan = tools.plan(tool, request)?;
+    }
+    // The OK on file now, so one withdrawn in another Craft app counts at once.
+    let saved = saved_ledger(st);
     let view = PlanView {
         tool: tool.to_owned(),
         service: plan.connection_label().to_owned(),
         model: plan.model().as_str().to_owned(),
         disclosure: plan.disclosure().clone(),
         estimate: plan.estimate().cloned(),
-        needs_consent: plan.needs_consent(&st.ledger),
+        needs_consent: plan.needs_consent(&saved),
         work: work_for(tool, req.seconds),
+        shape_and_length,
     };
     Ok((plan, view))
+}
+
+/// True for an adapter that takes FilmCraft's `aspect` and `seconds` params (FilmCraft's Seedance).
+pub fn takes_shape_and_length(provider: &str) -> bool {
+    provider.eq_ignore_ascii_case(SEEDANCE)
 }
 
 /// Refuses a request no model should get.
@@ -170,17 +213,50 @@ fn check(req: &GenerateRequest) -> Result<(), String> {
     Ok(())
 }
 
-/// A start or end picture, sent inline (the Seedance adapter takes no `file:` links).
+/// The largest start or end picture sent.
+pub const MAX_PICTURE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Pictures read lately, by path, modification time and size, so editing the dialog does not read
+/// the same file again and again.
+static PICTURES: Mutex<Vec<(PathBuf, std::time::SystemTime, u64, Payload)>> = Mutex::new(Vec::new());
+
+/// A start or end picture, sent inline (the Seedance adapter takes no `file:` links). Only a PNG,
+/// JPEG or WebP file (by its contents) of at most [`MAX_PICTURE_BYTES`] is read.
 fn inline_picture(path: &Path) -> Result<Payload, String> {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let media_type = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        _ => return Err(format!("{}: start and end pictures must be PNG, JPEG or WebP.", path.display())),
-    };
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a picture file.", path.display()));
+    }
+    let len = meta.len();
+    if len > MAX_PICTURE_BYTES {
+        return Err(format!("{} is too large to send ({} MB; the most is {} MB).", path.display(), len.div_ceil(1024 * 1024), MAX_PICTURE_BYTES / 1024 / 1024));
+    }
+    let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+    if let Some((.., payload)) = lock(&PICTURES).iter().find(|(p, m, l, _)| p == path && *m == modified && *l == len) {
+        return Ok(payload.clone());
+    }
     let data = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    Payload::inline(media_type, data).map_err(|e| e.message)
+    let media_type = sniff_picture(&data).ok_or_else(|| format!("{}: start and end pictures must be PNG, JPEG or WebP.", path.display()))?;
+    let payload = Payload::inline(media_type, data).map_err(|e| e.message)?;
+    let mut cache = lock(&PICTURES);
+    cache.retain(|(p, ..)| p != path);
+    cache.push((path.to_path_buf(), modified, len, payload.clone()));
+    let over = cache.len().saturating_sub(2);
+    cache.drain(..over);
+    Ok(payload)
+}
+
+/// The media type of a PNG, JPEG or WebP file, from its first bytes.
+fn sniff_picture(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 /// Starts a job on an engine job thread; its id. `Agent` needs the person's OK already saved and
@@ -190,6 +266,7 @@ fn inline_picture(path: &Path) -> Result<Payload, String> {
 /// # Errors
 /// The sentence to show: a bad request, missing consent, over budget, AI not set up.
 pub fn start(s: &mut Session, req: GenerateRequest, caller: Caller, ledger_for_job: Option<ConsentLedger>) -> Result<u64, String> {
+    let req = req.with_absolute_paths();
     let (plan, view) = plan_inner(s, &req)?;
     let ledger = match caller {
         Caller::Agent => {
@@ -201,7 +278,9 @@ pub fn start(s: &mut Session, req: GenerateRequest, caller: Caller, ledger_for_j
             saved
         }
         Caller::Person => {
-            let ledger = ledger_for_job.unwrap_or_else(|| state(s).ledger.clone());
+            // the OK on file now (one withdrawn in another Craft app counts), unless the prompt
+            // just gave one for this job
+            let ledger = ledger_for_job.unwrap_or_else(|| saved_ledger(state(s)));
             if plan.needs_consent(&ledger) {
                 return Err(format!("FilmCraft needs your OK before sending this to {}", view.service));
             }
@@ -214,13 +293,12 @@ pub fn start(s: &mut Session, req: GenerateRequest, caller: Caller, ledger_for_j
     let app = AppId::new(APP).map_err(|e| e.to_string())?;
     let client = AiClient::standard(app).map_err(|e| e.message)?.with_factory(factory);
 
-    // Reserved here, on the session thread, before the job thread exists.
-    let reservation = {
-        let budget = &mut state(s).budget;
-        let r = budget.reserve(caller, view.work, today())?;
-        save_budget(budget);
-        r
-    };
+    // Charged here, on the session thread, before the job thread exists, to the file every
+    // FilmCraft process shares.
+    let (reservation, saved) = Budget::reserve_at(&budget_path(), caller, view.work, today())?;
+    if let Some(b) = saved {
+        state(s).budget = b;
+    }
     let label = match req.kind {
         Kind::Picture => "Generating picture",
         Kind::Clip => "Generating clip",
@@ -242,30 +320,63 @@ pub fn start(s: &mut Session, req: GenerateRequest, caller: Caller, ledger_for_j
                 service: view.service,
                 model: view.model,
                 started: Instant::now(),
+                epoch: s.document_epoch,
+                shape_and_length: view.shape_and_length,
             };
             state(s).pending.push(pending);
             Ok(id)
         }
         Err(e) => {
-            let budget = &mut state(s).budget;
-            budget.release(reservation);
-            save_budget(budget);
+            give_back(s, reservation);
             Err(e.to_string())
         }
     }
 }
 
-/// The person's saved agreements (empty when there is no AI client or no file).
-fn saved_ledger(st: &AiState) -> ConsentLedger {
+/// The person's saved agreements, read from the consent file now (empty when there is no AI
+/// client or no file).
+pub fn saved_ledger(st: &AiState) -> ConsentLedger {
     st.tools.as_ref().ok().and_then(|t| t.client().consent_file()).map(|f| f.load_or_empty()).unwrap_or_default()
 }
 
-/// Saves the budget; a failure is logged (the in-memory budget still holds).
-fn save_budget(b: &Budget) {
-    if let Err(e) = b.save(&budget_path()) {
-        log::warn!("AI: could not save the agent budget: {e}");
+/// Gives back the work of a job that sent nothing; a failure is logged (the work stays charged,
+/// which errs on the safe side).
+fn give_back(s: &mut Session, r: Reservation) {
+    match Budget::release_at(&budget_path(), r) {
+        Ok(Some(b)) => {
+            if let Some(st) = s.extensions.get_mut::<AiState>() {
+                st.budget = b;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => log::warn!("AI: could not give back unused agent budget: {e}"),
     }
 }
+
+/// True while generate jobs of this session are running or not yet imported.
+pub fn has_pending(s: &Session) -> bool {
+    s.extensions.get::<AiState>().is_some_and(|st| !st.pending.is_empty())
+}
+
+/// Polls until every generate job of this session has ended and been imported, or `limit` passed;
+/// true when none is left. For a process about to exit (the CLI, a headless MCP session), so
+/// results are imported rather than lost.
+pub fn wait_idle(s: &mut Session, limit: Duration) -> bool {
+    let t0 = Instant::now();
+    loop {
+        poll(s);
+        if !has_pending(s) {
+            return true;
+        }
+        if t0.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long [`wait_idle`] should wait at most: the time limit of the longest job, and a little.
+pub const WAIT_IDLE_LIMIT: Duration = Duration::from_secs(16 * 60);
 
 /// `<project folder>/AI Generated` for a saved project, else `<data folder>/AI Generated`;
 /// always absolute, never the working directory.
@@ -406,33 +517,40 @@ impl Run {
         Ok(written)
     }
 
+    /// Saves one result: written under the claimed `.part` name, then renamed to its final name
+    /// once complete, so a crash never leaves a partial file under a media name.
     fn save_one(&self, payload: &Payload) -> Result<PathBuf, String> {
         let failed = |e: std::io::Error| format!("Could not save the result in {}: {e}", self.dir.display());
-        match payload {
+        let (part, path) = match payload {
             Payload::Inline { media_type, data } => {
-                let path = claim(&self.dir, &self.stem, extension(media_type.as_str())).map_err(failed)?;
-                std::fs::write(&path, data).map_err(|e| {
-                    remove_files(std::slice::from_ref(&path));
+                let (part, path) = claim(&self.dir, &self.stem, extension(media_type.as_str())).map_err(failed)?;
+                std::fs::write(&part, data).map_err(|e| {
+                    remove_files(std::slice::from_ref(&part));
                     failed(e)
                 })?;
-                Ok(path)
+                (part, path)
             }
             Payload::Handle(h) => {
                 let Some(src) = local_file(&h.uri) else {
                     return Err("The result could not be downloaded (the link may have expired, or the disk is full), so nothing was imported. The service still counts it as done.".into());
                 };
                 let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| extension(h.media_type.as_str()).to_owned());
-                let path = claim(&self.dir, &self.stem, &ext).map_err(failed)?;
+                let (part, path) = claim(&self.dir, &self.stem, &ext).map_err(failed)?;
                 // A copy the media layer saved in our folder is moved; anything else is copied.
-                let moved = if src.parent() == Some(self.dir.as_path()) { std::fs::rename(&src, &path) } else { std::fs::copy(&src, &path).map(|_| ()) };
+                let moved = if src.parent() == Some(self.dir.as_path()) { std::fs::rename(&src, &part) } else { std::fs::copy(&src, &part).map(|_| ()) };
                 moved.map_err(|e| {
-                    remove_files(std::slice::from_ref(&path));
+                    remove_files(std::slice::from_ref(&part));
                     failed(e)
                 })?;
-                Ok(path)
+                (part, path)
             }
-            Payload::Text { .. } => Err("The service sent back text, not media.".into()),
-        }
+            Payload::Text { .. } => return Err("The service sent back text, not media.".into()),
+        };
+        std::fs::rename(&part, &path).map_err(|e| {
+            remove_files(std::slice::from_ref(&part));
+            failed(e)
+        })?;
+        Ok(path)
     }
 
     /// Deletes the copies the media layer saved in our folder for outputs that will not be used.
@@ -463,13 +581,19 @@ fn remove_files(paths: &[PathBuf]) {
     }
 }
 
-/// Takes the first free `<stem> <n>.<ext>` in `dir` by creating it empty, so two jobs never
-/// pick the same name.
-fn claim(dir: &Path, stem: &str, ext: &str) -> std::io::Result<PathBuf> {
+/// Takes the first free `<stem> <n>.<ext>` in `dir` by creating `<stem> <n>.<ext>.part` empty,
+/// so two jobs never pick the same name; (the `.part` file, the final name).
+fn claim(dir: &Path, stem: &str, ext: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     for n in 1..=10_000u32 {
         let path = dir.join(format!("{stem} {n}.{ext}"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(path),
+        if path.exists() {
+            continue;
+        }
+        let part = dir.join(format!("{stem} {n}.{ext}.part"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+            // the final name may have been taken between the check and the claim
+            Ok(_) if path.exists() => remove_files(std::slice::from_ref(&part)),
+            Ok(_) => return Ok((part, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -528,6 +652,12 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
             remove_files(&paths);
             ("cancelled", Vec::new(), "Cancelled.".to_owned())
         }
+        // another project replaced the one the job was for: its result stays on disk
+        Ok(paths) if p.epoch != s.document_epoch => {
+            write_sidecars(&p, &paths);
+            let list: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            ("done", Vec::new(), format!("Saved to {}; not imported because the project was closed.", list.join(", ")))
+        }
         Ok(paths) => match import(s, &p, &paths) {
             Ok(items) => {
                 let what = if p.request.kind == Kind::Picture { "picture" } else { "clip" };
@@ -538,13 +668,11 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
         Err(e) if stopped => ("cancelled", Vec::new(), e),
         Err(e) => ("failed", Vec::new(), e),
     };
+    // A job that may have reached the service stays charged (it was charged when it started).
+    if !p.submitted.load(Ordering::SeqCst) {
+        give_back(s, p.reservation);
+    }
     if let Some(st) = s.extensions.get_mut::<AiState>() {
-        if p.submitted.load(Ordering::SeqCst) {
-            st.budget.commit(p.reservation);
-        } else {
-            st.budget.release(p.reservation);
-        }
-        save_budget(&st.budget);
         st.records.push(JobRecord { job: p.job, state: state_word, items, message: message.clone() });
         let over = st.records.len().saturating_sub(KEEP_RECORDS);
         st.records.drain(..over);
@@ -557,10 +685,11 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
     }
 }
 
-/// Writes the sidecars, then imports the files into the request's bin or the AI Generated bin.
-fn import(s: &mut Session, p: &PendingJob, paths: &[PathBuf]) -> Result<Vec<u64>, String> {
+/// Writes what made each file beside it. The shape and length are kept only when they were sent.
+fn write_sidecars(p: &PendingJob, paths: &[PathBuf]) {
     let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let r = &p.request;
+    let sent = p.shape_and_length;
     let sidecar = Sidecar {
         version: VERSION,
         tool: p.tool.clone(),
@@ -569,8 +698,9 @@ fn import(s: &mut Session, p: &PendingJob, paths: &[PathBuf]) -> Result<Vec<u64>
         prompt: r.prompt.trim().to_owned(),
         start: r.start.clone(),
         end: r.end.clone(),
-        aspect: r.aspect.clone(),
-        seconds: if r.kind == Kind::Clip { Some(r.seconds.unwrap_or(DEFAULT_SECONDS)) } else { None },
+        aspect: sent.then(|| r.aspect.clone()),
+        seconds: sent.then(|| r.seconds.unwrap_or(DEFAULT_SECONDS)),
+        regenerate_of: r.regenerate_of,
         created,
     };
     for path in paths {
@@ -578,6 +708,12 @@ fn import(s: &mut Session, p: &PendingJob, paths: &[PathBuf]) -> Result<Vec<u64>
             log::warn!("AI: could not write the sidecar for {}: {e}", path.display());
         }
     }
+}
+
+/// Writes the sidecars, then imports the files into the request's bin or the AI Generated bin.
+fn import(s: &mut Session, p: &PendingJob, paths: &[PathBuf]) -> Result<Vec<u64>, String> {
+    write_sidecars(p, paths);
+    let r = &p.request;
     let bin = target_bin(s, r.bin)?;
     let names: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let v = s.execute("file.import", json!({"paths": names, "bin": bin})).map_err(|e| e.to_string())?;

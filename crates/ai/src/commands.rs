@@ -107,8 +107,9 @@ fn request(cmd: &str, p: &Value) -> Result<GenerateRequest> {
         Value::Null => None,
         v => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`seconds` must be a whole number"))?),
     };
-    let aspect = p["aspect"].as_str().unwrap_or("9:16").to_owned();
-    Ok(GenerateRequest { kind, prompt, start: path("start"), end: path("end"), aspect, seconds, bin: p["bin"].as_u64(), regenerate_of: None })
+    let aspect = p["aspect"].as_str().unwrap_or(generate::DEFAULT_ASPECT).to_owned();
+    let req = GenerateRequest { kind, prompt, start: path("start"), end: path("end"), aspect, seconds, bin: p["bin"].as_u64(), regenerate_of: None };
+    Ok(req.with_absolute_paths())
 }
 
 /// `ai.generate` → `{"job"}`; with `wait`, `{"job","items"}` once imported (an error when the
@@ -132,8 +133,9 @@ fn generate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-/// `ai.plan` → `{"tool","service","model","disclosure","estimate","needsConsent","work"}`.
-/// Sends nothing.
+/// `ai.plan` → `{"tool","service","model","disclosure","estimate","needsConsent","work","shapeAndLength"}`.
+/// Sends nothing. `needsConsent` reads the person's OK on file now; `shapeAndLength` is false when
+/// the service picks the shape and length itself (they are then not sent).
 fn plan_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let req = request("ai.plan", p)?;
     let v = generate::plan(s, &req).map_err(fail)?;
@@ -145,6 +147,7 @@ fn plan_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         "estimate": v.estimate,
         "needsConsent": v.needs_consent,
         "work": { "images": v.work.images, "videoSeconds": v.work.video_seconds },
+        "shapeAndLength": v.shape_and_length,
     }))
 }
 

@@ -21,7 +21,9 @@ pub struct AiState {
     /// Set by `ai.openGenerate` for the UI: opens Generate… with what it names filled in. The UI
     /// takes it.
     pub open_generate: Option<OpenGenerate>,
-    /// What agents may spend, loaded from `ai-budget.json` in the data folder (zero when none).
+    /// The agent budget as this process last read or saved it, for display. The file
+    /// (`ai-budget.json` in the data folder) is the truth: every change reads it fresh under its
+    /// lock ([`Budget::update`]).
     pub budget: Budget,
     /// Generate jobs still running or not yet imported (see `generate::poll`).
     pub pending: Vec<PendingJob>,
@@ -82,7 +84,7 @@ pub fn state(s: &mut Session) -> &mut AiState {
 /// place of the built-in one (same name, so saved connections keep working).
 pub fn factory() -> ProviderFactory {
     let mut f = ProviderFactory::standard();
-    f.register("seedance", crate::seedance::build);
+    f.register(crate::seedance::NAME, crate::seedance::build);
     f
 }
 

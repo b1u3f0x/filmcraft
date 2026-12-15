@@ -217,7 +217,8 @@ fn make_with_consent_imports_item() {
         assert!(path.starts_with(dir), "the result is in the sandbox data folder: {}", path.display());
         let side = filmcraft_ai::read_sidecar(&path).unwrap();
         assert_eq!(side.prompt, "A rainy neon street");
-        assert_eq!(side.aspect, "9:16");
+        // the fake service is not Seedance: the clip's shape was left to it, so none is recorded
+        assert_eq!((side.aspect, side.seconds), (None, None));
         assert!(!d.has("ai.generate.make"), "the dialog closed on Make");
     });
 }
@@ -494,5 +495,92 @@ fn start_picture_path_is_shown() {
         d.wait_for("ai.generate.startPath");
         let line = d.find_element("ai.generate.startPath").unwrap();
         assert!(line.to_string().contains("deep"), "the whole path: {line}");
+    });
+}
+
+/// Shape and length are offered only for a clip to a service that takes them; otherwise the
+/// dialog says the service sets them. A picture has no shape at all.
+#[test]
+fn shape_and_length_follow_the_service() {
+    sandbox("ai_generate_ui::shape_and_length_follow_the_service", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_describes("Waves at night");
+        d.wait_for("ai.generate.byService");
+        assert!(!d.has("ai.generate.shape") && !d.has("ai.generate.length"), "{:?}", d.ids("ai.generate"));
+        let ids = d.ids("ai.generate.kind");
+        let picture = ids.iter().find(|id| id.ends_with("picture")).cloned().unwrap_or_else(|| panic!("a Picture segment: {ids:?}"));
+        d.person_clicks(&picture);
+        d.frames(2);
+        assert!(!d.has("ai.generate.shape") && !d.has("ai.generate.byService"), "a picture has no shape: {:?}", d.ids("ai.generate"));
+    });
+}
+
+/// With several takes the estimate says it is per take.
+#[test]
+fn estimate_is_per_take_with_variations() {
+    sandbox("ai_generate_ui::estimate_is_per_take_with_variations", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_clicks("ai.generate.cancel");
+        craft_ai_native::shared::SharedStore::at_default_location()
+            .unwrap()
+            .update(|store| {
+                for c in &mut store.connections {
+                    for m in &mut c.models {
+                        m.pricing = Some(craft_ai_core::Pricing { per_image_micros: Some(40_000), ..Default::default() });
+                    }
+                }
+            })
+            .unwrap();
+        d.exec("ai.openGenerate", json!({"variations": 3}));
+        d.wait_for("ai.generate.make");
+        d.person_describes("A comet");
+        d.frames(2);
+        let estimate = d.find_element("ai.generate.estimate").unwrap().to_string();
+        assert!(estimate.contains("per take") && estimate.contains('3'), "{estimate}");
+    });
+}
+
+/// An end picture (from a sidecar) is shown with its whole path while it will be sent, and is
+/// dropped when the start picture changes.
+#[test]
+fn end_picture_is_shown_and_dropped_with_a_new_start() {
+    sandbox("ai_generate_ui::end_picture_is_shown_and_dropped_with_a_new_start", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_clicks("ai.generate.cancel");
+        let [made, start, end, other] = ["made.png", "first.png", "last.png", "other.png"].map(|n| dir.join(n));
+        for p in [&made, &start, &end, &other] {
+            std::fs::write(p, png()).unwrap();
+        }
+        let r = d.exec("file.import", json!({"paths": [made.to_string_lossy(), other.to_string_lossy()]}));
+        let items: Vec<u64> = r["items"].as_array().unwrap().iter().map(|i| i.as_u64().unwrap()).collect();
+        let side = filmcraft_ai::Sidecar {
+            version: 1,
+            tool: "animate-picture".into(),
+            service: "Fake AI".into(),
+            model: "fake-model".into(),
+            prompt: "fly".into(),
+            start: Some(start.clone()),
+            end: Some(end.clone()),
+            aspect: None,
+            seconds: None,
+            regenerate_of: None,
+            created: 0,
+        };
+        filmcraft_ai::sidecar::write_sidecar(&made, &side).unwrap();
+        d.exec("ai.openGenerate", json!({"item": items[0]}));
+        d.wait_for("ai.generate.endPath");
+        let line = d.find_element("ai.generate.endPath").unwrap().to_string();
+        assert!(line.contains("last.png"), "{line}");
+        // the person starts from the other picture selected in the project
+        d.app().session.state.project_selection = vec![filmcraft_project::ItemId(items[1])];
+        d.frames(2);
+        d.person_clicks("ai.generate.start");
+        let ids = d.ids("ai.generate.start");
+        let selected = ids.iter().find(|id| id.ends_with("selected")).cloned().unwrap_or_else(|| panic!("a Selected row: {ids:?}"));
+        d.person_clicks(&selected);
+        d.frames(2);
+        let start_line = d.find_element("ai.generate.startPath").unwrap().to_string();
+        assert!(start_line.contains("other.png"), "{start_line}");
+        assert!(!d.has("ai.generate.endPath"), "the old end picture is not sent with a new start");
     });
 }

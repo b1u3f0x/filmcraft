@@ -229,8 +229,17 @@ impl Backend {
         }
     }
 
+    /// Waits for AI jobs this run started (see [`settle_ai_jobs`]). Bridge mode: the app keeps them.
+    fn settle_ai(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Backend::Local(s) = self {
+            settle_ai_jobs(s);
+        }
+    }
+
     /// Save to the --project path (`--save`) or to `--save-as`. Bridge mode saves in the app.
     async fn finish(&mut self, a: &Args) {
+        self.settle_ai();
         let r = if let Some(p) = a.opt("--save-as") {
             Some(self.exec("file.saveAs", json!({"path": p})).await)
         } else if a.flag("--save") {
@@ -244,6 +253,20 @@ impl Backend {
         if let Some(Err(e)) = r {
             fail(format!("saving: {e}"));
         }
+    }
+}
+
+/// Before this process exits: waits, bounded by the jobs' own time limit, for AI generate jobs
+/// still running, so their results are imported (and saved with `--save`) rather than lost.
+/// Their agent budget was charged when they started either way.
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_ai_jobs(s: &mut Session) {
+    if !filmcraft_ai::has_pending(s) {
+        return;
+    }
+    diag(format_args!("filmcraft-cli: waiting for AI jobs to finish…"));
+    if !filmcraft_ai::wait_idle(s, filmcraft_ai::WAIT_IDLE_LIMIT) {
+        diag(format_args!("filmcraft-cli: AI jobs are still running and will not be imported; any results land in the AI Generated folder"));
     }
 }
 
@@ -482,6 +505,7 @@ async fn cli_run(a: &Args) {
                 outln!("{}", json!({"line": line, "id": id, "ok": false, "error": e}));
                 failed += 1;
                 if !a.flag("--keep-going") {
+                    b.settle_ai();
                     if let Some(target) = save_target(a) {
                         diag(format_args!(
                             "filmcraft-cli: line {line} failed, so the run stopped before saving to {target}. Run with --keep-going to save the lines that pass."
@@ -634,6 +658,8 @@ async fn cli_mcp(a: &Args) {
     };
     // A session with a project of its own (--project, --demo) works without a window, as --headless does.
     let headless = a.flag("--headless") || a.opt("--project").is_some() || a.flag("--demo");
+    // the headless session, kept to finish its AI jobs once the MCP session ends
+    let mut kept: Option<std::sync::Arc<std::sync::Mutex<Session>>> = None;
     let server = if let Some(addr) = a.opt("--bridge") {
         if a.flag("--headless") || when_closed.is_some() {
             usage("mcp: --bridge drives one app started with --control; it takes neither --headless nor --when-closed");
@@ -649,11 +675,22 @@ async fn cli_mcp(a: &Args) {
             usage("mcp: --when-closed decides what happens while FilmCraft is closed; this session works without a window (--headless, --project or --demo)");
         }
         match Backend::open(a) {
-            Backend::Local(s) => filmcraft_automation::FilmcraftMcp::headless(*s),
+            Backend::Local(s) => {
+                let shared = std::sync::Arc::new(std::sync::Mutex::new(*s));
+                kept = Some(shared.clone());
+                filmcraft_automation::FilmcraftMcp::headless_shared(shared)
+            }
             Backend::Bridge(_) => usage("mcp: use --bridge ADDR to drive a running app"),
         }
     };
-    if let Err(e) = server.serve_stdio().await {
+    let served = server.serve_stdio().await;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(s) = kept {
+        settle_ai_jobs(&mut s.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+    #[cfg(target_arch = "wasm32")]
+    drop(kept);
+    if let Err(e) = served {
         fail(format!("mcp: {e}"));
     }
 }

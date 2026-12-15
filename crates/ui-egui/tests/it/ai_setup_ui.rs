@@ -152,6 +152,25 @@ fn budget_fields_save_to_file() {
     });
 }
 
+/// A limit the person changes is applied to the file read fresh under its lock: what another
+/// FilmCraft process (the CLI, say) spent meanwhile is kept, not overwritten by the window's copy.
+#[test]
+fn budget_edit_keeps_what_another_process_spent() {
+    in_ai_sandbox("ai_setup_ui::budget_edit_keeps_what_another_process_spent", |dir| {
+        let mut d = Driver::on_ai_page(dir);
+        // another process charges 3 pictures after the page was drawn
+        Budget::update(&budget_path(), |b| {
+            b.images = 5;
+            b.used_images = 3;
+        })
+        .unwrap();
+        d.person_types("settings.ai.budget.videoSeconds", "30");
+        let saved = Budget::load(&budget_path());
+        assert_eq!((saved.images, saved.used_images, saved.video_seconds), (5, 3, 30), "{saved:?}");
+        assert_eq!(filmcraft_ai::state(&mut d.app().session).budget, saved, "the window shows the file as saved");
+    });
+}
+
 /// An agent driving the window (`ui.click`, `ui.type`, `ui.key`) cannot raise its own budget.
 #[test]
 fn control_input_cannot_change_the_budget() {

@@ -19,6 +19,9 @@ use craft_ai_core::{
 use serde_json::{Map, Value, json};
 use ureq::{Body, http::Response};
 
+/// The adapter name FilmCraft registers this adapter under (the upstream one's, so saved
+/// connections keep working).
+pub const NAME: &str = "seedance";
 /// The model id, the same one the upstream adapter serves.
 pub const MODEL: &str = "dreamina-seedance-2-0-260128";
 /// The official ModelArk address (a test server on this computer is also allowed).

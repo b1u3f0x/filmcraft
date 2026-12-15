@@ -39,10 +39,13 @@ dialog filled in).
 - **Description** (the prompt).
 - **Start from** (clips): none, the current start picture, a selected project picture, or a file. A
   clip with a start picture uses the `animate-picture` tool; a clip without one uses `generate-video`.
-  The full path of the picture to be uploaded is shown.
-- **Shape:** 16:9, 9:16 (the default) or 1:1. **Length** (clips): 4 to 12 seconds, default 5.
-- The model line, the cost estimate when the service gives one, and the number of takes when there are
-  several (Make Variations: 1 to 4).
+  The full path of the picture to be uploaded is shown, and so is the end picture's (a clip regenerated
+  from a sidecar may have one). Changing the start picture drops the end picture.
+- **Shape** (clips): 16:9, 9:16 (the default) or 1:1. **Length** (clips): 4 to 12 seconds, default 5.
+  Both are sent only to FilmCraft's Seedance provider; with any other service the dialog says "set by the
+  service" and they are not sent. A picture has no shape setting.
+- The model line, the cost estimate when the service gives one (per take, with the number of takes, when
+  there are several: Make Variations makes 1 to 4).
 
 **Make** asks for consent the first time for a service (what is sent, to whom, and for how long the
 OK lasts: this time only, or until turned off; only the remembered kinds are saved). Progress shows in a
@@ -58,7 +61,12 @@ and reused after).
   allow removed.
 - A hosted result that cannot be downloaded (expired link, disk error) imports nothing; the job ends with a
   readable message. The service still counts it as done, so the budget is charged.
-- A cancelled job imports nothing and partial files are deleted.
+- A cancelled job imports nothing and partial files are deleted. A result is written under a `.part`
+  name and renamed when complete, so a crash never leaves a half-written file under a media name.
+- A result is imported only into the project that was open when the job started. If another project was
+  opened (or the project closed) meanwhile, the file and its sidecar stay on disk and the job's message
+  says where.
+- Start and end pictures must be PNG, JPEG or WebP files (by their contents) of at most 10 MB.
 
 ## Sidecar format
 
@@ -78,8 +86,10 @@ Each generated file gets `<file>.ai.json` next to it. The project file format is
 }
 ```
 
-`start`, `end` and `seconds` are left out when they do not apply (a picture has none of the three; a clip may have no end picture). `created`
-is Unix seconds. The sidecar is what Regenerate and Make Variations read.
+`start`, `end`, `aspect` and `seconds` are left out when they do not apply: a picture has none of them, a
+clip may have no end picture, and `aspect` and `seconds` are recorded only when they were sent (Seedance).
+Another take records `regenerate_of`, the item it was made from. Paths are absolute. `created` is Unix
+seconds. The sidecar is what Regenerate and Make Variations read.
 
 ## Agents, scripts and the CLI
 
@@ -89,7 +99,7 @@ not spend again).
 | Command | What it does |
 |---|---|
 | `ai.status`, `ai.tools` | The three tools: ready or why not, and the model. `ai.tools` adds the capability. |
-| `ai.plan` | Checks a request and returns tool, service, model, disclosure, cost estimate, whether consent is needed, and the work it would count against the budget. Sends nothing. |
+| `ai.plan` | Checks a request and returns tool, service, model, disclosure, cost estimate, whether consent is needed (from the consent saved now), the work it would count against the budget, and `shapeAndLength` (whether the shape and length would be sent). Sends nothing. |
 | `ai.generate` | Starts a job: `kind` (`picture` or `clip`), `prompt`, optional `start`, `end`, `aspect` (default 9:16), `seconds` (default 5), `bin`, `wait`. Returns `{"job"}`. |
 | `ai.jobs` | Running and finished AI jobs. |
 | `ai.cancel` | Cancels a running AI job. |
@@ -104,14 +114,18 @@ Rules for agents:
   controls in Settings.
 - **Agent spending needs consent saved by the person, plus budget.** `ai.generate` and `ai.regenerate`
   refuse before anything is sent when consent has not been saved by the person (a "this time only" grant
-  never counts), when the budget is too small (the message says how much is left), or when there is no
-  window to ask. Agents can never grant consent.
+  never counts) or when the budget is too small (the message says how much is left). With saved consent
+  and budget they work without a window too (the CLI, headless MCP). Agents can never grant consent.
 - **Budget** (Settings › AI Integrations › Agent budget): a count of pictures and of seconds of video the
   person allows agents and scripts to make. The default is **zero**. It is stored in `ai-budget.json` in the
   FilmCraft data folder. Used amounts show beneath the fields, with Reset and an optional "Reset every day".
   Only the person can change it. Requests from the person's own window are not charged.
-- Budget is reserved when a request starts, so two requests at once cannot together exceed it. It is
-  released if nothing was sent, and counted once the request is sent.
+- Budget is charged when a request starts, to `ai-budget.json` read fresh under a lock that every
+  FilmCraft process shares (the window, the CLI, MCP sessions), so requests at once, in one process or
+  several, cannot together exceed it. It is given back only if nothing was sent. A process that ends with a
+  job still running leaves it counted; the person's Reset (or the daily reset) clears it.
+- The CLI (`exec`, `run`) and a headless MCP session wait for their AI jobs before exiting (up to the
+  jobs' own time limit), so results are imported and saved with `--save`.
 - **A cancel after the request was sent still counts against the agent budget**, because the provider may
   still bill for it. For Seedance, FilmCraft asks the service to stop the task; a task that is already
   running cannot be stopped and may still be charged (not yet confirmed live; see

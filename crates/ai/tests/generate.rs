@@ -63,7 +63,11 @@ enum Mode {
     Hang,
     /// Runs until cancelled, then finishes anyway with a picture (the service could not stop).
     FinishAfterCancel,
+    /// Runs until the test sets `GATE`, then finishes with a picture.
+    Gate,
 }
+
+static GATE: AtomicBool = AtomicBool::new(false);
 
 static MODE: Mutex<Mode> = Mutex::new(Mode::Picture);
 static SUBMITS: AtomicUsize = AtomicUsize::new(0);
@@ -95,6 +99,10 @@ impl Provider for Fake {
         Ok(vec![model()])
     }
     fn submit(&self, _: &ModelId, request: &Request) -> Result<JobId, AiError> {
+        // like most services (BFL, for one), this one refuses params it does not know
+        if !request.params.is_empty() {
+            return Err(AiError::invalid(format!("unknown params: {:?}", request.params.keys().collect::<Vec<_>>())));
+        }
         SUBMITS.fetch_add(1, Ordering::SeqCst);
         CANCELLED.store(false, Ordering::SeqCst);
         *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(request.clone());
@@ -111,6 +119,8 @@ impl Provider for Fake {
                     .push(craft_ai_core::Event::Output(Output { payload: Payload::handle("https://127.0.0.1:9/result.png", "image/png", None)?, label: None }));
                 snap
             }
+            Mode::Gate if GATE.load(Ordering::SeqCst) => picture(),
+            Mode::Gate => JobSnapshot::new(JobState::Running { percent: None }),
             Mode::Hang if cancelled => JobSnapshot::new(JobState::Cancelled),
             Mode::FinishAfterCancel if cancelled => picture(),
             Mode::Hang | Mode::FinishAfterCancel => JobSnapshot::new(JobState::Running { percent: None }),
@@ -122,8 +132,9 @@ impl Provider for Fake {
     }
 }
 
+/// FilmCraft's own factory (with its Seedance adapter), plus the fake service.
 fn fake_factory() -> ProviderFactory {
-    let mut f = ProviderFactory::standard();
+    let mut f = filmcraft_ai::factory();
     f.register("fakeai", |_, _| Ok(Arc::new(Fake) as Arc<dyn Provider>));
     f
 }
@@ -137,6 +148,16 @@ fn model() -> ModelInfo {
                 .accepting(InputRole::Source, 2)
                 .requiring(InputRole::Prompt),
         )
+}
+
+/// The Seedance model, as a saved connection lists it.
+fn seedance_model() -> ModelInfo {
+    ModelInfo::new(ModelId::new(filmcraft_ai::seedance::MODEL).unwrap(), "Seedance").with(
+        CapabilitySpec::new(CapabilityId::parse("video.generate").unwrap())
+            .accepting(InputRole::Prompt, 1)
+            .accepting(InputRole::Source, 2)
+            .requiring(InputRole::Prompt),
+    )
 }
 
 /// Builds the AI state (which declares `animate-picture`), then adds a remote `fakeai`
@@ -181,10 +202,14 @@ fn ledger_for(s: &mut Session, req: &GenerateRequest) -> craft_ai_core::ConsentL
     ledger
 }
 
+/// Sets the limits in the budget file (the truth every process shares) and the session's copy.
 fn set_budget(s: &mut Session, images: u32, seconds: u32) {
-    let b = &mut filmcraft_ai::state(s).budget;
-    b.images = images;
-    b.video_seconds = seconds;
+    let (b, ()) = Budget::update(&budget_path(), |b| {
+        b.images = images;
+        b.video_seconds = seconds;
+    })
+    .unwrap();
+    filmcraft_ai::state(s).budget = b;
 }
 
 fn req(kind: Kind, prompt: &str) -> GenerateRequest {
@@ -301,11 +326,13 @@ fn sidecar_records_prompt_and_tool() {
         assert_eq!(raw["version"], json!(1));
         assert_eq!(raw["tool"], json!("generate-image"));
         assert_eq!(raw["prompt"], json!("lighthouse at dusk"));
-        assert_eq!(raw["aspect"], json!("16:9"));
+        assert!(raw.get("aspect").is_none(), "a picture's shape is not sent, so not recorded: {raw}");
         assert_eq!(raw["model"], json!("fake-model"));
         assert_eq!(raw["service"], json!("Fake AI"));
         assert!(raw["created"].as_u64().unwrap() > 1_700_000_000);
-        assert!(raw.get("start").is_none() && raw.get("seconds").is_none(), "{raw}");
+        assert!(raw.get("start").is_none() && raw.get("seconds").is_none() && raw.get("regenerate_of").is_none(), "{raw}");
+        let names: Vec<_> = files_in(path.parent().unwrap()).into_iter().filter(|f| f.to_string_lossy().ends_with(".part")).collect();
+        assert!(names.is_empty(), "no partial file is left: {names:?}");
         let side = filmcraft_ai::sidecar::read_sidecar(&path).unwrap();
         assert_eq!(side.prompt, "lighthouse at dusk");
         assert_eq!(side.tool, "generate-image");
@@ -351,8 +378,7 @@ fn failed_download_imports_nothing_and_charges_budget() {
         assert!(ai_bin(&s).is_none_or(|b| bin_items(&s, b).is_empty()));
         assert!(files_in(&proj.join("AI Generated")).is_empty(), "{:?}", files_in(&proj.join("AI Generated")));
         // The service did the work: it is charged, and the charge is saved.
-        let b = &filmcraft_ai::state(&mut s).budget;
-        assert_eq!((b.used_images, b.reserved.images), (1, 0));
+        assert_eq!(filmcraft_ai::state(&mut s).budget.used_images, 1);
         assert_eq!(Budget::load(&budget_path()).used_images, 1);
         assert!(budget_path().starts_with(dir));
     });
@@ -388,8 +414,8 @@ fn agent_over_budget_is_refused_with_amount_left() {
         let err = s.execute("ai.generate", json!({"kind": "clip", "prompt": "waves", "seconds": 5})).unwrap_err().to_string();
         assert!(err.contains("0 pictures and 4 s of video left"), "{err}");
         assert_eq!(SUBMITS.load(Ordering::SeqCst), 0);
-        let b = &filmcraft_ai::state(&mut s).budget;
-        assert_eq!((b.used_video_seconds, b.reserved.video_seconds), (0, 0));
+        assert_eq!(filmcraft_ai::state(&mut s).budget.used_video_seconds, 0);
+        assert_eq!(Budget::load(&budget_path()).used_video_seconds, 0);
     });
 }
 
@@ -404,13 +430,14 @@ fn two_agent_jobs_cannot_exceed_budget() {
         let first = s.execute("ai.generate", json!({"kind": "picture", "prompt": "one"})).unwrap();
         let err = s.execute("ai.generate", json!({"kind": "picture", "prompt": "one"})).unwrap_err().to_string();
         assert!(err.contains("0 pictures"), "{err}");
-        assert_eq!(filmcraft_ai::state(&mut s).budget.reserved.images, 1);
+        // charged at once, and on disk, while the job is still running
+        assert_eq!(filmcraft_ai::state(&mut s).budget.used_images, 1);
+        assert_eq!(Budget::load(&budget_path()).used_images, 1);
         // End the first one: once it was sent it stays charged.
         let job = first["job"].as_u64().unwrap();
         s.execute("ai.cancel", json!({"job": job})).unwrap();
         wait_job(&mut s, job);
-        let b = &filmcraft_ai::state(&mut s).budget;
-        assert_eq!((b.used_images, b.reserved.images), (1, 0));
+        assert_eq!(filmcraft_ai::state(&mut s).budget.used_images, 1);
         assert!(s.execute("ai.generate", json!({"kind": "picture", "prompt": "one"})).is_err());
     });
 }
@@ -479,7 +506,9 @@ fn regenerate_reuses_sidecar_prompt() {
             let done = wait_job(&mut s, job);
             let item = done["items"][0].as_u64().unwrap();
             let side = filmcraft_ai::sidecar::read_sidecar(&media_path(&s, item)).unwrap();
-            assert_eq!((side.prompt.as_str(), side.aspect.as_str()), ("a teapot made of glass", "1:1"));
+            // a picture's shape is never sent, so it is not recorded or repeated
+            assert_eq!((side.prompt.as_str(), side.aspect), ("a teapot made of glass", None));
+            assert_eq!(side.regenerate_of, Some(first));
         }
         assert_eq!(filmcraft_ai::state(&mut s).budget.used_images, 3);
         assert_eq!(last_request().inputs.len(), 1);
@@ -514,13 +543,15 @@ fn clip_with_start_uses_animate_picture() {
         assert!(
             matches!(&sent.inputs.iter().find(|i| i.role == InputRole::Source).unwrap().payload, Payload::Inline { media_type, .. } if media_type.as_str() == "image/png")
         );
-        assert_eq!(sent.params.get("seconds"), Some(&json!(6)));
-        assert_eq!(sent.params.get("aspect"), Some(&json!("9:16")));
+        // this service is not Seedance: the shape and length are left to it
+        assert!(sent.params.is_empty(), "{:?}", sent.params);
+        assert!(!view.shape_and_length);
+        assert_eq!(v["shapeAndLength"], json!(false));
         let item = done["items"][0].as_u64().unwrap();
         let side = filmcraft_ai::sidecar::read_sidecar(&media_path(&s, item)).unwrap();
         assert_eq!(side.tool, "animate-picture");
         assert_eq!(side.start.as_deref(), Some(start.as_path()));
-        assert_eq!(side.seconds, Some(6));
+        assert_eq!((side.seconds, side.aspect), (None, None));
     });
 }
 
@@ -543,8 +574,9 @@ fn open_generate_takes_a_prefill() {
             prompt: "a fox".into(),
             start: None,
             end: None,
-            aspect: "1:1".into(),
+            aspect: Some("1:1".into()),
             seconds: None,
+            regenerate_of: None,
             created: 0,
         };
         filmcraft_ai::sidecar::write_sidecar(&picture, &side).unwrap();
@@ -558,4 +590,192 @@ fn open_generate_takes_a_prefill() {
         let open = filmcraft_ai::state(&mut s).open_generate.clone().unwrap();
         assert_eq!(open, filmcraft_ai::OpenGenerate { bin: Some(7), item: None, variations: 1, start: Some(picture) });
     });
+}
+
+/// A clip to a service that refuses unknown params (most besides Seedance) is sent without the
+/// shape and length, and succeeds.
+#[test]
+fn clip_to_a_service_that_refuses_params_is_sent_without_them() {
+    with_ai_dir("clip_to_a_service_that_refuses_params_is_sent_without_them", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        save_project(&mut s, dir);
+        let r = GenerateRequest { seconds: Some(8), aspect: "16:9".into(), ..req(Kind::Clip, "rain on a window") };
+        let view = generate::plan(&mut s, &r).unwrap();
+        assert_eq!((view.tool.as_str(), view.shape_and_length), ("generate-video", false));
+        let ledger = ledger_for(&mut s, &r);
+        let job = generate::start(&mut s, r, Caller::Person, Some(ledger)).unwrap();
+        let done = wait_job(&mut s, job);
+        assert_eq!(done["state"], json!("done"), "{done}");
+        assert!(last_request().params.is_empty());
+        let side = filmcraft_ai::sidecar::read_sidecar(&media_path(&s, done["items"][0].as_u64().unwrap())).unwrap();
+        assert_eq!((side.tool.as_str(), side.aspect, side.seconds), ("generate-video", None, None));
+    });
+}
+
+/// The shape and length go to FilmCraft's Seedance adapter (planned only: nothing is sent).
+#[test]
+fn seedance_plans_take_shape_and_length() {
+    with_ai_dir("seedance_plans_take_shape_and_length", |_| {
+        assert!(generate::takes_shape_and_length("seedance") && generate::takes_shape_and_length("Seedance"));
+        assert!(!generate::takes_shape_and_length("bfl") && !generate::takes_shape_and_length("fakeai"));
+        let mut s = Session::default();
+        setup(&mut s);
+        let connection = serde_json::from_value(json!({
+            "id": "sd", "label": "Seedance", "provider": "seedance", "endpoint": "https://ark.ap-southeast.bytepluses.com/api/v3",
+            "locality": "remote", "auth": {"kind": "none"}, "billing": "metered",
+            "models": [serde_json::to_value(seedance_model()).unwrap()],
+        }))
+        .unwrap();
+        SharedStore::at_default_location()
+            .unwrap()
+            .update(|store| {
+                store.connections.push(connection);
+                store.defaults.retain(|b| b.role.as_str() != "generate-video");
+                store.defaults.push(Binding {
+                    role: RoleId::new("generate-video").unwrap(),
+                    connection: ConnectionId::new("sd").unwrap(),
+                    model: ModelId::new(filmcraft_ai::seedance::MODEL).unwrap(),
+                });
+            })
+            .unwrap();
+        let v = s.execute("ai.plan", json!({"kind": "clip", "prompt": "waves", "seconds": 6, "aspect": "16:9"})).unwrap();
+        assert_eq!((v["service"].as_str(), v["shapeAndLength"].as_bool()), (Some("Seedance"), Some(true)), "{v}");
+        // pictures never send a shape
+        let v = s.execute("ai.plan", json!({"kind": "picture", "prompt": "waves"})).unwrap();
+        assert_eq!(v["shapeAndLength"], json!(false));
+        assert_eq!(SUBMITS.load(Ordering::SeqCst), 0);
+    });
+}
+
+/// A job that ends after another project replaced the one it was for is not imported into the new
+/// one: the file and its sidecar stay on disk, the job says where, and the budget is settled.
+#[test]
+fn result_after_the_project_closed_is_kept_on_disk_not_imported() {
+    with_ai_dir("result_after_the_project_closed_is_kept_on_disk_not_imported", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        let proj = save_project(&mut s, dir);
+        grant_saved(&mut s, &req(Kind::Picture, "late fox"));
+        set_budget(&mut s, 1, 0);
+        set_mode(Mode::Gate);
+        let v = s.execute("ai.generate", json!({"kind": "picture", "prompt": "late fox"})).unwrap();
+        let job = v["job"].as_u64().unwrap();
+        s.execute("file.closeProject", json!({"force": true})).unwrap();
+        GATE.store(true, Ordering::SeqCst);
+        let done = wait_job(&mut s, job);
+        let msg = done["message"].as_str().unwrap();
+        assert_eq!((done["state"].as_str(), &done["items"]), (Some("done"), &json!([])), "{done}");
+        assert!(msg.contains("not imported because the project was closed"), "{msg}");
+        let saved = proj.join("AI Generated").join("late fox 1.png");
+        assert!(msg.contains(&saved.display().to_string()), "{msg}");
+        assert!(saved.is_file() && filmcraft_ai::sidecar::read_sidecar(&saved).is_some());
+        assert!(ai_bin(&s).is_none(), "nothing was imported into the new project");
+        assert_eq!(Budget::load(&budget_path()).used_images, 1);
+    });
+}
+
+/// Two sessions (as two processes would) share the budget file: neither can spend what the other
+/// already did, however stale its own copy is.
+#[test]
+fn two_sessions_share_one_budget() {
+    with_ai_dir("two_sessions_share_one_budget", |_| {
+        let mut a = Session::default();
+        let mut b = Session::default();
+        setup(&mut a);
+        filmcraft_ai::state(&mut b);
+        grant_saved(&mut a, &req(Kind::Picture, "shared"));
+        set_budget(&mut a, 1, 0);
+        // b's copy was loaded before the limit was set and before a spent anything
+        assert_eq!(filmcraft_ai::state(&mut b).budget.images, 0);
+        set_mode(Mode::Gate);
+        a.execute("ai.generate", json!({"kind": "picture", "prompt": "shared"})).unwrap();
+        let err = b.execute("ai.generate", json!({"kind": "picture", "prompt": "shared"})).unwrap_err().to_string();
+        assert!(err.contains("0 pictures"), "{err}");
+        assert_eq!(SUBMITS.load(Ordering::SeqCst), 1);
+        GATE.store(true, Ordering::SeqCst);
+    });
+}
+
+/// `wait_idle` (the CLI and headless MCP call it before exiting) polls until the job is imported.
+#[test]
+fn wait_idle_imports_jobs_still_running() {
+    with_ai_dir("wait_idle_imports_jobs_still_running", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        save_project(&mut s, dir);
+        grant_saved(&mut s, &req(Kind::Picture, "patient"));
+        set_budget(&mut s, 1, 0);
+        set_mode(Mode::Gate);
+        let v = s.execute("ai.generate", json!({"kind": "picture", "prompt": "patient"})).unwrap();
+        assert!(filmcraft_ai::has_pending(&s));
+        assert!(!filmcraft_ai::wait_idle(&mut s, Duration::from_millis(200)), "bounded: gives up while the job runs");
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            GATE.store(true, Ordering::SeqCst);
+        });
+        assert!(filmcraft_ai::wait_idle(&mut s, Duration::from_secs(30)));
+        assert!(!filmcraft_ai::has_pending(&s));
+        let jobs = s.execute("ai.jobs", json!({})).unwrap();
+        let done = jobs["jobs"].as_array().unwrap().iter().find(|j| j["job"] == v["job"]).unwrap().clone();
+        assert_eq!(done["state"], json!("done"), "{done}");
+        assert_eq!(bin_items(&s, ai_bin(&s).unwrap()).len(), 1);
+    });
+}
+
+/// The person's path and `ai.plan` read the OK on file now: one withdrawn elsewhere (another
+/// Craft app) counts even though this session still remembers it.
+#[test]
+fn consent_withdrawn_elsewhere_counts_at_once() {
+    with_ai_dir("consent_withdrawn_elsewhere_counts_at_once", |_| {
+        let mut s = Session::default();
+        setup(&mut s);
+        let r = req(Kind::Picture, "withdrawn");
+        grant_saved(&mut s, &r);
+        filmcraft_ai::state(&mut s).ledger = ledger_for(&mut s, &r);
+        assert!(!generate::plan(&mut s, &r).unwrap().needs_consent);
+        // another app withdraws it
+        let file = ConsentFile::at_default_location(&AppId::new("filmcraft").unwrap()).unwrap();
+        file.save(&craft_ai_core::ConsentLedger::default()).unwrap();
+        assert!(generate::plan(&mut s, &r).unwrap().needs_consent);
+        let v = s.execute("ai.plan", json!({"kind": "picture", "prompt": "withdrawn"})).unwrap();
+        assert_eq!(v["needsConsent"], json!(true));
+        let err = generate::start(&mut s, r, Caller::Person, None).unwrap_err();
+        assert!(err.contains("needs your OK"), "{err}");
+        assert_eq!(SUBMITS.load(Ordering::SeqCst), 0);
+    });
+}
+
+/// Start and end pictures: only real PNG, JPEG or WebP files up to the size cap are read.
+#[test]
+fn start_pictures_are_checked_before_reading() {
+    with_ai_dir("start_pictures_are_checked_before_reading", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        let clip = |start: &Path| GenerateRequest { start: Some(start.to_path_buf()), ..req(Kind::Clip, "move") };
+        let big = dir.join("big.png");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(generate::MAX_PICTURE_BYTES + 1).unwrap();
+        drop(f);
+        let err = generate::plan(&mut s, &clip(&big)).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        let text = dir.join("notes.png");
+        std::fs::write(&text, b"just some text").unwrap();
+        let err = generate::plan(&mut s, &clip(&text)).unwrap_err();
+        assert!(err.contains("must be PNG, JPEG or WebP"), "{err}");
+        // a real picture is sent by what it is, whatever its name says
+        let named_jpg = dir.join("really-a-png.jpg");
+        std::fs::write(&named_jpg, png()).unwrap();
+        assert!(generate::plan(&mut s, &clip(&named_jpg)).is_ok());
+        assert!(generate::plan(&mut s, &clip(dir)).is_err(), "a folder is refused");
+    });
+}
+
+/// Relative start and end paths are made absolute, so a sidecar never keeps one.
+#[test]
+fn request_paths_are_made_absolute() {
+    let r = GenerateRequest { start: Some("pics/a.png".into()), end: Some("b.png".into()), ..req(Kind::Clip, "x") }.with_absolute_paths();
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(r.start.as_deref(), Some(cwd.join("pics").join("a.png").as_path()));
+    assert_eq!(r.end.as_deref(), Some(cwd.join("b.png").as_path()));
 }

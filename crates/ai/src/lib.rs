@@ -17,7 +17,7 @@ pub use craft_ai_core as core;
 
 pub use budget::{Budget, Caller, Reservation, Work, budget_path, data_dir, set_data_dir_for_tests, today, work_for};
 pub use commands::commands;
-pub use generate::{GenerateRequest, Kind, PendingJob, PlanView};
+pub use generate::{GenerateRequest, Kind, PendingJob, PlanView, WAIT_IDLE_LIMIT, has_pending, wait_idle};
 pub use sidecar::{Sidecar, read_sidecar, request_for_item};
 pub use state::{AiState, OpenGenerate, factory, set_factory_for_tests, state};
 pub use tools::{ANIMATE, APP, TOOLS, animate_role};

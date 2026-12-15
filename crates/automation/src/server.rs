@@ -212,7 +212,12 @@ fn wrap(r: Result<Value, AutomationError>) -> Result<CallToolResult, McpError> {
 
 impl FilmcraftMcp {
     pub fn headless(session: Session) -> Self {
-        Self { backend: Arc::new(Backend::Headless(Arc::new(Mutex::new(session)))), render_lock: Arc::default(), tool_router: Self::tool_router() }
+        Self::headless_shared(Arc::new(Mutex::new(session)))
+    }
+    /// [`headless`](Self::headless) on a session the caller keeps a handle to, to finish its
+    /// background work once the MCP session ends.
+    pub fn headless_shared(session: Arc<Mutex<Session>>) -> Self {
+        Self { backend: Arc::new(Backend::Headless(session)), render_lock: Arc::default(), tool_router: Self::tool_router() }
     }
     pub fn bridge(addr: &str) -> Result<Self, AutomationError> {
         Ok(Self { backend: Arc::new(Backend::Bridge(Arc::new(BridgeClient::new(addr)?))), render_lock: Arc::default(), tool_router: Self::tool_router() })
