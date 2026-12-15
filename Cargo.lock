@@ -4469,6 +4469,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmcraft-drama"
+version = "0.21.1"
+dependencies = [
+ "filmcraft-ai",
+ "filmcraft-engine",
+ "filmcraft-project",
+ "filmcraft-testkit",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "filmcraft-edit"
 version = "0.21.1"
 dependencies = [
