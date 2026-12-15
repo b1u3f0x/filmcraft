@@ -66,7 +66,10 @@ fn tools_adds_capability() {
         let mut s = Session::default();
         let v = s.execute("ai.tools", json!({})).unwrap();
         let caps: Vec<(&str, &str)> = tool_list(&v).iter().map(|t| (t["id"].as_str().unwrap(), t["capability"].as_str().unwrap())).collect();
-        assert_eq!(caps, vec![("generate-image", "image.generate"), ("generate-video", "video.generate"), ("animate-picture", "video.generate")]);
+        assert_eq!(
+            caps,
+            vec![("generate-image", "image.generate"), ("generate-video", "video.generate"), ("animate-picture", "video.generate"), ("write", "text.complete")]
+        );
     });
 }
 

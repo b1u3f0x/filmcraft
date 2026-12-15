@@ -213,7 +213,7 @@ fn set_budget(s: &mut Session, images: u32, seconds: u32) {
 }
 
 fn req(kind: Kind, prompt: &str) -> GenerateRequest {
-    GenerateRequest { kind, prompt: prompt.into(), start: None, end: None, aspect: "9:16".into(), seconds: None, bin: None, regenerate_of: None }
+    GenerateRequest { kind, prompt: prompt.into(), start: None, end: None, aspect: "9:16".into(), seconds: None, bin: None, regenerate_of: None, dir: None }
 }
 
 fn save_project(s: &mut Session, dir: &Path) -> PathBuf {
@@ -778,4 +778,57 @@ fn request_paths_are_made_absolute() {
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(r.start.as_deref(), Some(cwd.join("pics").join("a.png").as_path()));
     assert_eq!(r.end.as_deref(), Some(cwd.join("b.png").as_path()));
+}
+
+#[test]
+fn a_request_with_dir_saves_there() {
+    with_ai_dir("a_request_with_dir_saves_there", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        save_project(&mut s, dir);
+        let target = dir.join("series.drama").join("characters").join("mia");
+        let r = GenerateRequest { dir: Some(target.clone()), ..req(Kind::Picture, "Mia, full body") };
+        let ledger = ledger_for(&mut s, &r);
+        let job = generate::start(&mut s, r, Caller::Person, Some(ledger)).unwrap();
+        let done = wait_job(&mut s, job);
+        assert_eq!(done["state"], json!("done"), "{done}");
+        let item = done["items"][0].as_u64().unwrap();
+        let path = media_path(&s, item);
+        assert_eq!(path.parent().unwrap(), target, "saved in the asked folder");
+        assert!(PathBuf::from(format!("{}.ai.json", path.display())).is_file(), "sidecar beside it");
+        assert!(bin_items(&s, ai_bin(&s).unwrap()).contains(&item), "still imported into the bin");
+    });
+}
+
+#[test]
+fn finished_reports_files_and_items_once() {
+    with_ai_dir("finished_reports_files_and_items_once", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        save_project(&mut s, dir);
+        let r = req(Kind::Picture, "a lamp");
+        let ledger = ledger_for(&mut s, &r);
+        let job = generate::start(&mut s, r, Caller::Person, Some(ledger)).unwrap();
+        let done = wait_job(&mut s, job);
+        let item = done["items"][0].as_u64().unwrap();
+        let got = generate::finished(&mut s, job).expect("settled").unwrap();
+        assert_eq!(got, vec![(media_path(&s, item), Some(item))]);
+        assert_eq!(generate::finished(&mut s, job), None, "reported once");
+    });
+}
+
+#[test]
+fn finished_reports_the_error() {
+    with_ai_dir("finished_reports_the_error", |dir| {
+        let mut s = Session::default();
+        setup(&mut s);
+        save_project(&mut s, dir);
+        set_mode(Mode::BadLink);
+        let r = req(Kind::Picture, "a lamp");
+        let ledger = ledger_for(&mut s, &r);
+        let job = generate::start(&mut s, r, Caller::Person, Some(ledger)).unwrap();
+        assert_eq!(wait_job(&mut s, job)["state"], json!("failed"));
+        let err = generate::finished(&mut s, job).expect("settled").unwrap_err();
+        assert!(err.contains("could not be downloaded"), "{err}");
+    });
 }

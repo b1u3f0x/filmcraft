@@ -7,6 +7,7 @@ pub mod seedance;
 pub mod sidecar;
 mod state;
 mod tools;
+pub mod write;
 
 use std::sync::Once;
 
@@ -20,7 +21,7 @@ pub use commands::commands;
 pub use generate::{GenerateRequest, Kind, PendingJob, PlanView, WAIT_IDLE_LIMIT, has_pending, wait_idle};
 pub use sidecar::{Sidecar, read_sidecar, request_for_item};
 pub use state::{AiState, OpenGenerate, factory, set_factory_for_tests, state};
-pub use tools::{ANIMATE, APP, TOOLS, animate_role};
+pub use tools::{ANIMATE, APP, TOOLS, WRITE, animate_role, write_role};
 
 /// Adds the `ai.*` commands and the AI poller to the engine. Call it at the top of `main`, before
 /// anything reads the command registry. Calling it again does nothing.

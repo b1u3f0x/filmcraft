@@ -1,0 +1,13 @@
+You are the cinematographer of a vertical (9:16) short drama. Style notes: {{style}}
+
+Here is the shot list as JSON:
+{{shots}}
+
+For every shot choose the shot type (such as Wide, Medium, Close, Extreme close, Over-the-shoulder, Two-shot), the camera move (such as Static, Push-in, Pull-out, Pan, Handheld, Tracking) and short notes on composition, lighting and colour palette that keep the episode's look consistent. Keep every shot's number as given.
+
+Answer with JSON only, no other text, in exactly this shape:
+{
+  "shots": [
+    { "number": 1, "shot_type": "Medium", "camera": "Static", "look_notes": "composition, lighting, palette" }
+  ]
+}

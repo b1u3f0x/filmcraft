@@ -44,6 +44,9 @@ const LIMIT: Duration = Duration::from_secs(15 * 60);
 /// Finished jobs `ai.jobs` remembers.
 const KEEP_RECORDS: usize = 100;
 
+/// How many settled jobs' results [`finished`] keeps for their callers.
+const KEEP_OUTCOMES: usize = 64;
+
 /// What to make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -68,6 +71,9 @@ pub struct GenerateRequest {
     pub bin: Option<u64>,
     /// The item this one is another take of (kept in the sidecar).
     pub regenerate_of: Option<u64>,
+    /// The folder to save results in, instead of the AI Generated folder (Drama Studio keeps its
+    /// pictures in its series folder). Made when missing.
+    pub dir: Option<PathBuf>,
 }
 
 impl GenerateRequest {
@@ -75,7 +81,7 @@ impl GenerateRequest {
     /// directory), so a sidecar never keeps a relative path.
     #[must_use]
     pub fn with_absolute_paths(mut self) -> Self {
-        for p in [&mut self.start, &mut self.end].into_iter().flatten() {
+        for p in [&mut self.start, &mut self.end, &mut self.dir].into_iter().flatten() {
             if let Ok(abs) = std::path::absolute(&*p) {
                 *p = abs;
             }
@@ -287,7 +293,7 @@ pub fn start(s: &mut Session, req: GenerateRequest, caller: Caller, ledger_for_j
             ledger
         }
     };
-    let dir = output_dir(s);
+    let dir = req.dir.clone().unwrap_or_else(|| output_dir(s));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make the folder {}: {e}", dir.display()))?;
     let factory = current_factory().with_media_dir(&dir).map_err(|e| e.message)?;
     let app = AppId::new(APP).map_err(|e| e.to_string())?;
@@ -647,6 +653,7 @@ type EngineJob = (Progress, Arc<jobs::JobResult>);
 
 fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job: Option<EngineJob>) {
     let stopped = job.as_ref().is_some_and(|(prog, _)| cancelled(prog));
+    let mut saved: Option<Vec<(PathBuf, Option<u64>)>> = None;
     let (state_word, items, message) = match out {
         Ok(paths) if stopped => {
             remove_files(&paths);
@@ -655,11 +662,13 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
         // another project replaced the one the job was for: its result stays on disk
         Ok(paths) if p.epoch != s.document_epoch => {
             write_sidecars(&p, &paths);
+            saved = Some(paths.iter().map(|f| (f.clone(), None)).collect());
             let list: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
             ("done", Vec::new(), format!("Saved to {}; not imported because the project was closed.", list.join(", ")))
         }
         Ok(paths) => match import(s, &p, &paths) {
             Ok(items) => {
+                saved = Some(paths.iter().map(|f| (f.clone(), item_for(s, &items, f))).collect());
                 let what = if p.request.kind == Kind::Picture { "picture" } else { "clip" };
                 ("done", items, format!("Generated {what} ({})", p.service))
             }
@@ -676,6 +685,9 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
         st.records.push(JobRecord { job: p.job, state: state_word, items, message: message.clone() });
         let over = st.records.len().saturating_sub(KEEP_RECORDS);
         st.records.drain(..over);
+        st.outcomes.push((p.job, saved.ok_or_else(|| message.clone())));
+        let over = st.outcomes.len().saturating_sub(KEEP_OUTCOMES);
+        st.outcomes.drain(..over);
     }
     if let Some((prog, result)) = job
         && !prog.finished.load(Ordering::Acquire)
@@ -683,6 +695,25 @@ fn settle(s: &mut Session, p: PendingJob, out: Result<Vec<PathBuf>, String>, job
         let r = if state_word == "done" { Ok(message) } else { Err(message) };
         jobs::finish(&prog, &result, r, p.started);
     }
+}
+
+/// The imported item among `items` whose media is the file `path`.
+fn item_for(s: &Session, items: &[u64], path: &Path) -> Option<u64> {
+    items.iter().copied().find(|&i| {
+        s.project.item(filmcraft_engine::project::ItemId(i)).and_then(|it| it.as_media()).is_some_and(|m| match &m.media {
+            filmcraft_engine::project::MediaRef::File { path: p } => Path::new(p) == path,
+            _ => false,
+        })
+    })
+}
+
+/// A settled job's saved files, each with the item it was imported as (`None` when its project
+/// was closed first), or why it ended without files. Reported once; `None` while the job runs, once
+/// taken, or for a job that is not a generate job.
+pub fn finished(s: &mut Session, job: u64) -> Option<Result<Vec<(PathBuf, Option<u64>)>, String>> {
+    let st = s.extensions.get_mut::<AiState>()?;
+    let i = st.outcomes.iter().position(|(j, _)| *j == job)?;
+    Some(st.outcomes.remove(i).1)
 }
 
 /// Writes what made each file beside it. The shape and length are kept only when they were sent.

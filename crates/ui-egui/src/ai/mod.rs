@@ -1,12 +1,13 @@
 //! FilmCraft's AI screens (desktop only; the web build has no AI): the AI services section of
 //! Settings › AI Integrations ([`setup`]) and the Generate dialog with its progress card
-//! ([`generate`]).
+//! ([`generate`]), and the Drama Studio panel ([`drama`]).
 //!
 //! Both are the person's alone. In a pass driven by control input (an agent or a script using
 //! `ui.click`, `ui.type`, `ui.key`) their controls are drawn disabled, and a field of theirs that
 //! holds the keyboard gives it up first ([`release_focus`]): agents can neither spend outside
 //! their budget, grant consent nor change the setup through the window.
 
+pub(crate) mod drama;
 pub(crate) mod generate;
 pub(crate) mod setup;
 

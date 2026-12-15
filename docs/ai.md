@@ -1,9 +1,8 @@
 # AI setup and Generate
 
 FilmCraft can make a picture or a short video clip from a description, using an AI service the person
-has set up with their own account and key. This is phase 1 of the AI work (spec:
-`docs/superpowers/specs/2026-12-14-ai-drama-studio-design.md`). The Drama Studio comes later. The
-desktop app only: the web build has no AI.
+has set up with their own account and key, and write text for the Drama Studio (`docs/drama.md`). Spec:
+`docs/superpowers/specs/2026-12-14-ai-drama-studio-design.md`. The desktop app only: the web build has no AI.
 
 Nothing is sent until a service is set up and consent is given. In the window that means the person
 presses Make; scripts and agents can send only with consent the person saved and within the agent budget.
@@ -13,16 +12,17 @@ presses Make; scripts and agents can send only with consent the person saved and
 - **Connections:** add a service (OpenAI, Black Forest Labs, Gemini / Vertex, Seedance (ModelArk), or
   ArtCraft Omni) with the shared Craft AI panel. Keys are kept in the operating system's keychain by
   Craft AI. FilmCraft never writes a key to a project, a preference file or a log.
-- **AI tools:** three rows, each with a "Choose…" button to pick the service and model:
-  `generate-image` (Generate pictures), `generate-video` (Generate video) and `animate-picture`
-  (Animate picture: a clip from a start picture, with an optional end picture). A row with no
-  model chosen shows why it is not ready.
+- **AI tools:** four rows, each with a "Choose…" button to pick the service and model:
+  `generate-image` (Generate pictures), `generate-video` (Generate video), `animate-picture`
+  (Animate picture: a clip from a start picture, with an optional end picture) and `write` (Write:
+  text for the Drama Studio's story, episodes, cast and shot list). A row with no model chosen shows
+  why it is not ready.
 - **Agent budget:** see below.
 - **History:** the Craft AI request history (collapsed by default), with Refresh, Clear and Export (CSV to
   the clipboard).
 
 The same setup is shared with other ArtCraft apps through the Craft AI store. The first time AI is used,
-FilmCraft declares the "Animate picture" tool (id `animate-picture`) in that shared store, so other
+FilmCraft declares the "Animate picture" (id `animate-picture`) and "Write" (id `write`) tools in that shared store, so other
 ArtCraft apps that share the store will see it too. Opening Settings › AI Integrations is enough to
 trigger this.
 
@@ -98,7 +98,7 @@ not spend again).
 
 | Command | What it does |
 |---|---|
-| `ai.status`, `ai.tools` | The three tools: ready or why not, and the model. `ai.tools` adds the capability. |
+| `ai.status`, `ai.tools` | The four tools: ready or why not, and the model. `ai.tools` adds the capability. |
 | `ai.plan` | Checks a request and returns tool, service, model, disclosure, cost estimate, whether consent is needed (from the consent saved now), the work it would count against the budget, and `shapeAndLength` (whether the shape and length would be sent). Sends nothing. |
 | `ai.generate` | Starts a job: `kind` (`picture` or `clip`), `prompt`, optional `start`, `end`, `aspect` (default 9:16), `seconds` (default 5), `bin`, `wait`. Returns `{"job"}`. |
 | `ai.jobs` | Running and finished AI jobs. |
@@ -145,7 +145,21 @@ account; see `docs/ai-live-checks.md`.
 
 Generated realistic video must be disclosed when uploading to YouTube.
 
-## Not part of phase 1
+## Write (text)
 
-The Drama Studio (scripts, characters, shot lists, approval flow), a per-call `model` choice for
-`ai.generate` (the model is the one chosen in AI setup) and any AI in the web build.
+The `write` tool (capability `text.complete`) writes the Drama Studio's text. Any text model the Craft AI
+connections offer works, hosted or local:
+
+- **Local:** add an Ollama or LM Studio connection (no key; nothing leaves the computer) and choose a
+  model that follows instructions well, for example a recent 7–14B instruct model. Smaller models more
+  often answer in prose instead of the JSON asked for; FilmCraft retries once and then shows the answer.
+- **Hosted:** an OpenAI-compatible connection with your key.
+
+The Drama Studio asks for JSON in the prompt itself (no structured-output setting), so models without
+that setting work too. Writing is never charged to the agent budget; it still needs the person's
+consent for the service like any other request.
+
+## Not part of phase 2
+
+A per-call `model` choice for `ai.generate` (the model is the one chosen in AI setup), the Drama Studio's
+video stages (phase 3) and any AI in the web build.

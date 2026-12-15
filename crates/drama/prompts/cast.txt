@@ -1,0 +1,24 @@
+You are casting a vertical drama series. Read the story and list the people, places and objects it needs.
+
+Style notes: {{style}}
+
+Story:
+{{outline}}
+
+For each character give a fixed look that never changes (face, hair, build, age, distinguishing marks) separately from their outfits (named looks they wear in different scenes, each with the reason, such as "wedding" or "work"). Every character has at least one outfit. Relationships say who this character is to another and what they call them. Use the same name for a character everywhere.
+
+Answer with JSON only, no other text, in exactly this shape:
+{
+  "characters": [
+    {
+      "name": "Mia",
+      "aliases": ["Mimi"],
+      "intro": "one line on who they are",
+      "relationships": [ { "to": "Leo", "calls": "Leo" } ],
+      "fixed_look": "face, hair, build, age",
+      "outfits": [ { "name": "office", "look": "what they wear", "reason": "when and why" } ]
+    }
+  ],
+  "locations": [ { "name": "Hotel lobby", "description": "what it looks like, time of day, mood" } ],
+  "props": [ { "name": "Engagement ring", "description": "what it looks like" } ]
+}

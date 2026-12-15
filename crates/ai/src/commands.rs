@@ -108,7 +108,7 @@ fn request(cmd: &str, p: &Value) -> Result<GenerateRequest> {
         v => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`seconds` must be a whole number"))?),
     };
     let aspect = p["aspect"].as_str().unwrap_or(generate::DEFAULT_ASPECT).to_owned();
-    let req = GenerateRequest { kind, prompt, start: path("start"), end: path("end"), aspect, seconds, bin: p["bin"].as_u64(), regenerate_of: None };
+    let req = GenerateRequest { kind, prompt, start: path("start"), end: path("end"), aspect, seconds, bin: p["bin"].as_u64(), regenerate_of: None, dir: None };
     Ok(req.with_absolute_paths())
 }
 

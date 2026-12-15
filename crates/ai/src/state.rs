@@ -9,7 +9,8 @@ use filmcraft_engine::Session;
 
 use crate::budget::{Budget, budget_path};
 use crate::generate::{JobRecord, PendingJob};
-use crate::tools::{APP, ensure_animate};
+use crate::tools::{APP, ensure_own_tools};
+use crate::write::PendingWrite;
 
 /// FilmCraft's AI state, one per [`Session`]; get it with [`state`].
 pub struct AiState {
@@ -29,6 +30,10 @@ pub struct AiState {
     pub pending: Vec<PendingJob>,
     /// Finished generate jobs, newest last, for `ai.jobs`.
     pub records: Vec<JobRecord>,
+    /// Settled generate jobs' results not yet taken by [`crate::generate::finished`], oldest first.
+    pub outcomes: Vec<(u64, Result<Vec<(PathBuf, Option<u64>)>, String>)>,
+    /// Write jobs whose text has not been taken yet (see `write::take`).
+    pub writes: Vec<PendingWrite>,
 }
 
 impl AiState {
@@ -40,8 +45,8 @@ impl AiState {
             Ok(client) => {
                 let ledger = client.consent_file().map(|f| f.load_or_empty()).unwrap_or_default();
                 let tools = AppTools::with_client(client.with_factory(current_factory()));
-                if let Err(why) = ensure_animate(&tools) {
-                    log::warn!("AI: could not declare the animate-picture tool: {why}");
+                if let Err(why) = ensure_own_tools(&tools) {
+                    log::warn!("AI: could not declare FilmCraft's own tools: {why}");
                 }
                 (Ok(tools), ledger)
             }
@@ -50,7 +55,16 @@ impl AiState {
                 (Err(why), ConsentLedger::default())
             }
         };
-        Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()), pending: Vec::new(), records: Vec::new() }
+        Self {
+            tools,
+            ledger,
+            open_generate: None,
+            budget: Budget::load(&budget_path()),
+            pending: Vec::new(),
+            records: Vec::new(),
+            outcomes: Vec::new(),
+            writes: Vec::new(),
+        }
     }
 }
 

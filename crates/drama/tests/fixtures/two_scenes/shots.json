@@ -1,0 +1,129 @@
+{
+ "scenes": [
+  {
+   "number": 1,
+   "title": "Lobby",
+   "location": "lobby",
+   "shots": [
+    {
+     "number": 1,
+     "location": "lobby",
+     "cast": [
+      {
+       "character": "mia",
+       "outfit": ""
+      }
+     ],
+     "action": "Mia waits by the pillar.",
+     "lines": [],
+     "seconds": 2
+    },
+    {
+     "number": 2,
+     "location": "lobby",
+     "cast": [
+      {
+       "character": "leo",
+       "outfit": ""
+      },
+      {
+       "character": "mia",
+       "outfit": ""
+      }
+     ],
+     "action": "Leo walks in.",
+     "lines": [
+      {
+       "speaker": "leo",
+       "text": "You came.",
+       "emotion": "quiet"
+      }
+     ],
+     "seconds": 3
+    },
+    {
+     "number": 3,
+     "location": "lobby",
+     "cast": [
+      {
+       "character": "mia",
+       "outfit": ""
+      },
+      {
+       "character": "leo",
+       "outfit": ""
+      }
+     ],
+     "action": "Mia looks away.",
+     "lines": [
+      {
+       "speaker": "mia",
+       "text": "I almost didn't.",
+       "emotion": "quiet"
+      },
+      {
+       "speaker": "leo",
+       "text": "  ",
+       "emotion": "quiet"
+      }
+     ],
+     "seconds": 3
+    }
+   ]
+  },
+  {
+   "number": 2,
+   "title": "Cafe",
+   "location": "cafe",
+   "shots": [
+    {
+     "number": 4,
+     "location": "cafe",
+     "cast": [
+      {
+       "character": "mia",
+       "outfit": ""
+      }
+     ],
+     "action": "Mia stirs her coffee.",
+     "lines": [
+      {
+       "speaker": "mia",
+       "text": "Why now, Leo?",
+       "emotion": "quiet"
+      }
+     ],
+     "seconds": 3
+    },
+    {
+     "number": 5,
+     "location": "cafe",
+     "cast": [
+      {
+       "character": "leo",
+       "outfit": ""
+      },
+      {
+       "character": "mia",
+       "outfit": ""
+      }
+     ],
+     "action": "Leo leans in.",
+     "lines": [
+      {
+       "speaker": "leo",
+       "text": "Because I \"never\" stopped.",
+       "emotion": "quiet"
+      },
+      {
+       "speaker": "mia",
+       "text": "Don't 😀.",
+       "emotion": "quiet"
+      }
+     ],
+     "seconds": 3
+    }
+   ]
+  }
+ ]
+}
