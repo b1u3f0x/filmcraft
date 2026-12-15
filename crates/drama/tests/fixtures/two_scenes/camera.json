@@ -1,0 +1,34 @@
+{
+ "shots": [
+  {
+   "number": 1,
+   "shot_type": "Medium",
+   "camera": "Static",
+   "look_notes": "warm"
+  },
+  {
+   "number": 2,
+   "shot_type": "Medium",
+   "camera": "Static",
+   "look_notes": "warm"
+  },
+  {
+   "number": 3,
+   "shot_type": "Medium",
+   "camera": "Static",
+   "look_notes": "warm"
+  },
+  {
+   "number": 4,
+   "shot_type": "Medium",
+   "camera": "Static",
+   "look_notes": "warm"
+  },
+  {
+   "number": 5,
+   "shot_type": "Medium",
+   "camera": "Static",
+   "look_notes": "warm"
+  }
+ ]
+}

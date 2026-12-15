@@ -1,6 +1,6 @@
 //! Stage 4, References: candidate pictures for every outfit (fixed look + outfit + series style,
 //! full body on a plain background) and every location plate, saved in the series folder and
-//! imported into the series' bin. The series' picture cap and, for agents, the agent budget are
+//! imported into the project's Drama bin. The series' picture cap and, for agents, the agent budget are
 //! checked for the whole run before anything is sent.
 
 use std::path::{Path, PathBuf};
@@ -10,7 +10,6 @@ use filmcraft_ai::{Budget, Caller, Kind, budget_path, today};
 use filmcraft_engine::Result;
 use filmcraft_engine::Session;
 use filmcraft_engine::commands::CommandSpec;
-use filmcraft_engine::project::BinEntry;
 use serde_json::{Value, json};
 
 use super::{Runner, answer, with_series};
@@ -92,20 +91,6 @@ fn targets(series: &Series, what: &What) -> std::result::Result<Vec<(RefTarget, 
     Ok(out)
 }
 
-/// The series' bin, `Drama: <title>`, under the root; made when missing.
-fn series_bin(s: &mut Session, title: &str) -> std::result::Result<u64, String> {
-    let name = format!("Drama: {title}");
-    let found = s.project.root.children.iter().find_map(|c| match c {
-        BinEntry::Bin(b) if b.name == name => Some(b.id.0),
-        _ => None,
-    });
-    if let Some(b) = found {
-        return Ok(b);
-    }
-    let v = s.execute("file.newBin", json!({ "name": name })).map_err(|e| e.to_string())?;
-    v["bin"].as_u64().ok_or_else(|| "Could not make the series' bin.".to_owned())
-}
-
 /// Starts a References run: `n` candidates per target. Nothing is sent when the run would pass
 /// the series' cap or, for an agent, the agent budget.
 ///
@@ -120,7 +105,6 @@ pub fn run(s: &mut Session, what: &What, n: u32, runner: &Runner) -> std::result
     if series.cap.used_images + total > series.cap.images {
         return Err(format!("This run would make {total} pictures; {} left in this series' cap", series.cap.images_left()));
     }
-    let title = series.title.clone();
     if runner.caller == Caller::Agent {
         let mut b = Budget::load(&budget_path());
         if b.daily_reset && today() > b.last_reset_day {
@@ -133,7 +117,7 @@ pub fn run(s: &mut Session, what: &What, n: u32, runner: &Runner) -> std::result
             ));
         }
     }
-    let bin = series_bin(s, &title)?;
+    let bin = super::animatic::drama_bin(s)?;
     state(s).ref_errors.retain(|(f, _)| *f != folder);
     let mut jobs = Vec::new();
     let mut first_error = None;

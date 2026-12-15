@@ -5,6 +5,7 @@
 //! project is open by then. A reply that is not the JSON asked for is retried once with what was
 //! wrong; a second bad reply fails the stage with the raw reply and changes nothing.
 
+pub mod animatic;
 pub mod cast;
 pub mod episodes;
 pub mod references;
@@ -37,6 +38,7 @@ pub fn commands() -> Vec<CommandSpec> {
     v.extend(references::commands());
     v.extend(shots::commands());
     v.extend(voices::commands());
+    v.extend(animatic::commands());
     v
 }
 

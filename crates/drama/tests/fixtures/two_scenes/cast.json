@@ -1,0 +1,37 @@
+{
+ "characters": [
+  {
+   "name": "Mia",
+   "fixed_look": "late 20s, dark bob",
+   "outfits": [
+    {
+     "name": "office",
+     "look": "grey suit",
+     "reason": "work"
+    }
+   ]
+  },
+  {
+   "name": "Leo",
+   "fixed_look": "30, beard",
+   "outfits": [
+    {
+     "name": "suit",
+     "look": "navy suit",
+     "reason": "wedding"
+    }
+   ]
+  }
+ ],
+ "locations": [
+  {
+   "name": "Lobby",
+   "description": "marble, night"
+  },
+  {
+   "name": "Cafe",
+   "description": "small, warm"
+  }
+ ],
+ "props": []
+}
