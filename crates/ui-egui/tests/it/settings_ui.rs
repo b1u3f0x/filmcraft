@@ -342,9 +342,14 @@ fn label_color_presets() {
 }
 
 /// The window itself notices control input: Reset Section clicked by an agent on AI Integrations, then OK clicked by
-/// the person, keeps the saved values and the window open (production #5460).
+/// the person, keeps the saved values and the window open (production #5460). The page shows the AI
+/// services too, so it runs with its own AI folder (`in_ai_sandbox`).
 #[test]
 fn reset_by_control_input_is_not_saved_by_the_persons_ok() {
+    crate::ai_setup_ui::in_ai_sandbox("settings_ui::reset_by_control_input_is_not_saved_by_the_persons_ok", |_| reset_by_control_input_body());
+}
+
+fn reset_by_control_input_body() {
     let mut d = Driver::demo();
     let mut agents = d.harness.state().session.prefs.integrations.clone();
     agents.read_root = "/mine".into();

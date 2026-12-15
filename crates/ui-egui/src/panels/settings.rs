@@ -981,6 +981,7 @@ impl SettingsModel<'_> {
         if changed && self.app.synthetic_pass {
             self.draft.agents_by_control = true;
         }
+        changed |= crate::ai::setup::show(self.app, ui);
         changed
     }
 

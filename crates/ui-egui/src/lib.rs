@@ -47,6 +47,8 @@ macro_rules! tlf {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
+#[cfg(not(target_arch = "wasm32"))]
+mod ai;
 pub mod appearance;
 // Kept for readers not yet migrated: automation::Registry; remove when they migrate
 pub mod automation;

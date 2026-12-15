@@ -1,3 +1,4 @@
+mod ai_setup_ui;
 mod audio51_ui;
 mod audio_fx_editor_ui;
 mod browser_files_ui;
