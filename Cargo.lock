@@ -4479,6 +4479,7 @@ dependencies = [
  "craft-ai-native",
  "filmcraft-ai",
  "filmcraft-engine",
+ "filmcraft-export",
  "filmcraft-project",
  "filmcraft-testkit",
  "log",

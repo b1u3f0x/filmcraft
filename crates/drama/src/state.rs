@@ -25,6 +25,8 @@ pub struct DramaState {
     pub refs: Vec<PendingRef>,
     /// Per series folder, why some reference pictures of the current run could not be made.
     pub ref_errors: Vec<(PathBuf, String)>,
+    /// Voices runs in progress.
+    pub voices: Vec<crate::stages::voices::VoiceRun>,
 }
 
 /// A reference picture job: one candidate for one outfit or location plate.

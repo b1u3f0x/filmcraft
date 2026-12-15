@@ -10,6 +10,7 @@ pub mod episodes;
 pub mod references;
 pub mod shots;
 pub mod story;
+pub mod voices;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -35,6 +36,7 @@ pub fn commands() -> Vec<CommandSpec> {
     v.extend(cast::commands());
     v.extend(references::commands());
     v.extend(shots::commands());
+    v.extend(voices::commands());
     v
 }
 
@@ -127,6 +129,7 @@ fn apply(s: &mut Session, p: &PendingStage, text: &str) -> Result<Option<String>
 pub fn poll(s: &mut Session) {
     check_epoch(s);
     references::poll(s);
+    voices::poll(s);
     if state(s).pending.is_empty() {
         return;
     }
@@ -173,7 +176,8 @@ pub(crate) const REPLY_PROBLEM: &str = "The model's answer did not fit: ";
 pub(crate) fn wait_stage(s: &mut Session, folder: &Path, stage: Stage) -> Value {
     let t0 = Instant::now();
     while (state(s).pending.iter().any(|p| p.stage == stage && p.folder == folder)
-        || (stage == Stage::References && state(s).refs.iter().any(|r| r.folder == folder)))
+        || (stage == Stage::References && state(s).refs.iter().any(|r| r.folder == folder))
+        || (stage == Stage::Voices && state(s).voices.iter().any(|r| r.folder == folder)))
         && t0.elapsed() < WAIT_LIMIT
     {
         s.poll_persistence();
