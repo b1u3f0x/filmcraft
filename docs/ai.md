@@ -5,7 +5,8 @@ has set up with their own account and key. This is phase 1 of the AI work (spec:
 `docs/superpowers/specs/2026-12-14-ai-drama-studio-design.md`). The Drama Studio comes later. The
 desktop app only: the web build has no AI.
 
-Nothing is sent anywhere until the person sets up a service, saves consent for it, and presses Make.
+Nothing is sent until a service is set up and consent is given. In the window that means the person
+presses Make; scripts and agents can send only with consent the person saved and within the agent budget.
 
 ## Setting up (Settings › AI Integrations)
 
@@ -113,7 +114,8 @@ Rules for agents:
   released if nothing was sent, and counted once the request is sent.
 - **A cancel after the request was sent still counts against the agent budget**, because the provider may
   still bill for it. For Seedance, FilmCraft asks the service to stop the task; a task that is already
-  running cannot be stopped and may still be charged. The job then says so.
+  running cannot be stopped and may still be charged (not yet confirmed live; see
+  `docs/ai-live-checks.md`). The job then says so.
 - **`ai.generate` with `wait: true` blocks the caller until the job finishes** (up to about 16 minutes).
   Use it for the CLI or headless scripts only. An agent driving the open window should start the job
   without `wait` and check `ai.jobs`.
