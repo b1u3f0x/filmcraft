@@ -15,10 +15,15 @@ pub(super) fn fixture(name: &str) -> Vec<u8> {
 fn legacy_roundtrips_match_ordinary_migration() {
     let tmp = tempdir().unwrap();
     for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")).unwrap() {
-        let src = entry.unwrap().path();
-        if src.extension().is_none_or(|ext| ext != "fcproj") {
+        let fixture = entry.unwrap().path();
+        if fixture.extension().is_none_or(|ext| ext != "fcproj") {
             continue;
         }
+        // Copied next to the folder first: on Windows a path like `/cards/a.dng` means "on the
+        // document's drive", so packing from another drive rightly writes the drive in.
+        fs::create_dir_all(tmp.path().join("sources")).unwrap();
+        let src = tmp.path().join("sources").join(fixture.file_name().unwrap());
+        fs::copy(&fixture, &src).unwrap();
         let folder = tmp.path().join(src.file_stem().unwrap());
         let out = tmp.path().join(src.file_name().unwrap());
         let bytes = fs::read(&src).unwrap();
