@@ -201,6 +201,8 @@ fn reject_nightly_cli_overrides(nightly: bool, launch: &Launch) {
 fn main() -> eframe::Result {
     #[cfg(not(target_arch = "wasm32"))]
     filmcraft_ai::install();
+    #[cfg(not(target_arch = "wasm32"))]
+    filmcraft_drama::install();
     // Before anything touches a drive: an empty card-reader slot fails a call instead of raising
     // the system's "No Disk" box, which the Media Browser re-raised on every pass (#5328).
     #[cfg(windows)]

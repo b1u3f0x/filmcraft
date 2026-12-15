@@ -38,6 +38,8 @@ same-file = "1.0.6"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The AI layer (ai.* commands); the web build has no AI.
 filmcraft-ai = { workspace = true }
+# Drama Studio (drama.* commands).
+filmcraft-drama = { workspace = true }
 
 [dev-dependencies]
 filmcraft-testkit = { workspace = true }
