@@ -30,6 +30,8 @@ pub struct AiState {
     pub pending: Vec<PendingJob>,
     /// Finished generate jobs, newest last, for `ai.jobs`.
     pub records: Vec<JobRecord>,
+    /// Settled generate jobs' results not yet taken by [`crate::generate::finished`], oldest first.
+    pub outcomes: Vec<(u64, Result<Vec<(PathBuf, Option<u64>)>, String>)>,
     /// Write jobs whose text has not been taken yet (see `write::take`).
     pub writes: Vec<PendingWrite>,
 }
@@ -53,7 +55,16 @@ impl AiState {
                 (Err(why), ConsentLedger::default())
             }
         };
-        Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()), pending: Vec::new(), records: Vec::new(), writes: Vec::new() }
+        Self {
+            tools,
+            ledger,
+            open_generate: None,
+            budget: Budget::load(&budget_path()),
+            pending: Vec::new(),
+            records: Vec::new(),
+            outcomes: Vec::new(),
+            writes: Vec::new(),
+        }
     }
 }
 

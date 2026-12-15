@@ -167,6 +167,7 @@ impl Form {
             seconds: clip.then_some(self.seconds),
             bin: self.bin,
             regenerate_of: self.regenerate_of,
+            dir: None,
         }
     }
 

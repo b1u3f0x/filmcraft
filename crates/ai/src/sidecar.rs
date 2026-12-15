@@ -82,6 +82,7 @@ pub fn request_for_item(s: &Session, item: u64) -> Result<GenerateRequest, Strin
         end: side.end,
         aspect: side.aspect.unwrap_or_else(|| crate::generate::DEFAULT_ASPECT.to_owned()),
         seconds: side.seconds,
+        dir: None,
         bin,
         regenerate_of: Some(item),
     })
