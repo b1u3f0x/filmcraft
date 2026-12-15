@@ -7,6 +7,7 @@
 
 pub mod cast;
 pub mod episodes;
+pub mod references;
 pub mod story;
 
 use std::path::Path;
@@ -31,6 +32,7 @@ pub fn commands() -> Vec<CommandSpec> {
     v.extend(story::commands());
     v.extend(episodes::commands());
     v.extend(cast::commands());
+    v.extend(references::commands());
     v
 }
 
@@ -121,6 +123,7 @@ fn apply(s: &mut Session, p: &PendingStage, text: &str) -> Result<Option<String>
 /// Runs each frame: settles finished stage jobs.
 pub fn poll(s: &mut Session) {
     check_epoch(s);
+    references::poll(s);
     if state(s).pending.is_empty() {
         return;
     }
@@ -166,7 +169,10 @@ pub(crate) const REPLY_PROBLEM: &str = "The model's answer did not fit: ";
 /// Waits until `stage` of the series in `folder` has no job running; its state then.
 pub(crate) fn wait_stage(s: &mut Session, folder: &Path, stage: Stage) -> Value {
     let t0 = Instant::now();
-    while state(s).pending.iter().any(|p| p.stage == stage && p.folder == folder) && t0.elapsed() < WAIT_LIMIT {
+    while (state(s).pending.iter().any(|p| p.stage == stage && p.folder == folder)
+        || (stage == Stage::References && state(s).refs.iter().any(|r| r.folder == folder)))
+        && t0.elapsed() < WAIT_LIMIT
+    {
         s.poll_persistence();
         poll(s);
         std::thread::sleep(Duration::from_millis(20));

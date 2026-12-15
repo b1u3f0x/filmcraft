@@ -20,6 +20,7 @@ pub fn commands() -> Vec<CommandSpec> {
         unjournaled("drama.approve", "Approve Drama Stage", r#"{"stage":"story|episodes|cast|references|shotlist|voices|animatic"}"#, approve_cmd),
     ];
     v.extend(crate::stages::commands());
+    v.extend(crate::library::commands());
     v
 }
 

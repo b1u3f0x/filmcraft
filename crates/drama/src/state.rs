@@ -21,6 +21,26 @@ pub struct DramaState {
     /// Stage jobs still running. Each carries its series folder, so its result is saved there even
     /// after another project was opened.
     pub pending: Vec<PendingStage>,
+    /// Reference pictures still being made.
+    pub refs: Vec<PendingRef>,
+    /// Per series folder, why some reference pictures of the current run could not be made.
+    pub ref_errors: Vec<(PathBuf, String)>,
+}
+
+/// A reference picture job: one candidate for one outfit or location plate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRef {
+    pub job: u64,
+    /// The series folder the picture belongs to.
+    pub folder: PathBuf,
+    pub target: RefTarget,
+}
+
+/// What a reference picture is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefTarget {
+    Outfit { character: String, outfit: String },
+    Plate { location: String },
 }
 
 /// A stage job waiting for its model reply.

@@ -228,3 +228,33 @@ pub fn approve_through(s: &mut Session, last: filmcraft_drama::model::Stage) {
         }
     }
 }
+
+/// Sets the agent budget's limits (the file every process shares, and the session's copy).
+pub fn set_budget(s: &mut Session, images: u32, seconds: u32) {
+    let (b, ()) = filmcraft_ai::Budget::update(&filmcraft_ai::budget_path(), |b| {
+        b.images = images;
+        b.video_seconds = seconds;
+    })
+    .unwrap();
+    filmcraft_ai::state(s).budget = b;
+}
+
+/// Two characters (Mia with two outfits, Leo with one) and one location, Cast approved.
+pub fn cast_two(s: &mut Session) {
+    use filmcraft_drama::model::{Character, Location, Outfit, Stage};
+    let series = filmcraft_drama::state(s).series.as_mut().unwrap();
+    let outfit = |n: &str| Outfit { name: n.into(), look: format!("{n} clothes"), ..Outfit::default() };
+    series.style = "warm film look".into();
+    series.characters = vec![
+        Character {
+            id: "mia".into(),
+            name: "Mia".into(),
+            fixed_look: "dark bob".into(),
+            outfits: vec![outfit("office"), outfit("wedding")],
+            ..Character::default()
+        },
+        Character { id: "leo".into(), name: "Leo".into(), fixed_look: "beard".into(), outfits: vec![outfit("suit")], ..Character::default() },
+    ];
+    series.locations = vec![Location { id: "lobby".into(), name: "Lobby".into(), description: "marble".into(), ..Location::default() }];
+    approve_through(s, Stage::Cast);
+}

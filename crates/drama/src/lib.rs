@@ -2,6 +2,7 @@
 //! and media files beside the project, built stage by stage into an editable sequence.
 
 mod commands;
+pub mod library;
 pub mod model;
 pub mod prompts;
 pub mod stages;
@@ -11,7 +12,7 @@ pub mod store;
 use std::sync::Once;
 
 pub use commands::{commands, stages as stage_states};
-pub use state::{DramaState, PendingStage, approve, can_run, mark_changed, open_series, save_open, state};
+pub use state::{DramaState, PendingRef, PendingStage, RefTarget, approve, can_run, mark_changed, open_series, save_open, state};
 
 /// Adds the `drama.*` commands and the drama poller to the engine. Call it at the top of `main`,
 /// after `filmcraft_ai::install()`. Calling it again does nothing.
