@@ -97,7 +97,7 @@ pub(super) fn apply(s: &mut Session, p: &PendingStage, text: &str) -> std::resul
         })
         .collect();
     let mut taken = Vec::new();
-    let locations = reply
+    let locations: Vec<Location> = reply
         .locations
         .iter()
         .map(|l| Location { id: id_for(&l.name, &mut taken), name: l.name.clone(), description: l.description.clone(), ..Location::default() })
@@ -105,6 +105,23 @@ pub(super) fn apply(s: &mut Session, p: &PendingStage, text: &str) -> std::resul
     let mut taken = Vec::new();
     let props = reply.props.iter().map(|x| Prop { id: id_for(&x.name, &mut taken), name: x.name.clone(), description: x.description.clone() }).collect();
     with_series(s, &p.folder, |series| {
+        // a character, outfit or location found again keeps its chosen voice and its pictures
+        let mut characters = characters;
+        for c in &mut characters {
+            let Some(old) = series.characters.iter().find(|o| o.id == c.id) else { continue };
+            c.voice = old.voice.clone();
+            for o in &mut c.outfits {
+                if let Some(was) = old.outfits.iter().find(|w| w.name == o.name) {
+                    o.reference = was.reference.clone();
+                }
+            }
+        }
+        let mut locations: Vec<Location> = locations;
+        for l in &mut locations {
+            if let Some(old) = series.locations.iter().find(|o| o.id == l.id) {
+                l.plate = old.plate.clone();
+            }
+        }
         series.characters = characters;
         series.locations = locations;
         series.props = props;

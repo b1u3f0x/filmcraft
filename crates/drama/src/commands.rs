@@ -101,6 +101,9 @@ fn set_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     if path == "/version" || path == "/stages" || path.starts_with("/stages/") {
         return Err(fail("The version and stage states are FilmCraft's to change"));
     }
+    if path == "/cap" || path.starts_with("/cap/") {
+        return Err(fail("The series' cap is yours to change, in Drama Studio's References view"));
+    }
     let value = p.get("value").cloned().ok_or_else(|| bad("drama.set", "need `value`"))?;
     let (_, series) = open_series(s).map_err(fail)?;
     let mut doc = serde_json::to_value(&*series).map_err(|e| fail(e.to_string()))?;

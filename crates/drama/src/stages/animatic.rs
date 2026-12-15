@@ -118,6 +118,11 @@ pub fn build(s: &mut Session, episode: u32) -> std::result::Result<(u64, String)
     if ep.scenes.iter().all(|sc| sc.shots.is_empty()) {
         return Err(format!("Episode {episode} has no shots yet: make its shot list first"));
     }
+    // Voices is approved for the series; each episode's lines must have been spoken too, since
+    // their lengths set the shots' lengths
+    if ep.scenes.iter().flat_map(|sc| &sc.shots).flat_map(|sh| &sh.lines).any(|l| !l.text.trim().is_empty() && l.voice_seconds.is_none()) {
+        return Err(format!("Make the voices for episode {episode} first: some lines have none"));
+    }
     let name = format!("{} v{}", if ep.title.trim().is_empty() { format!("Episode {episode}") } else { ep.title.trim().to_owned() }, ep.sequences.len() + 1);
     match assemble(s, &series, &folder, episode, &name) {
         Ok(id) => {

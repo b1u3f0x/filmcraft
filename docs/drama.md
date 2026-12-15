@@ -14,7 +14,11 @@ beside the project file.
 The left column lists the stages with a mark: ✓ approved, ● ready to approve, ! out of date or
 failed, … running, ○ not started. A stage can run only after the stage before it is approved.
 Every result can be edited in the panel; editing one stage marks the later stages that already ran
-as out of date, and keeps their results until they run again.
+as out of date, and keeps their results until they run again. An out-of-date stage can be approved
+again as it is, or run again. Running Episodes or Cast again keeps what later stages made for the
+episodes, characters, outfits and locations it finds again (shot lists, animatic versions, chosen
+voices and pictures). Choosing a different reference picture only puts the Animatic out of date. A
+stage left running when FilmCraft closed shows as failed the next time the series opens; run it again.
 
 | Stage | What it does | Uses |
 |---|---|---|
@@ -27,7 +31,9 @@ as out of date, and keeps their results until they run again.
 | 7 Animatic | Builds a new sequence `<episode title> v<n>`: one picture per shot on V1, the voices on A1, a caption per line, a marker per shot. | Nothing new is sent |
 
 A model answer that is not the JSON asked for is retried once, saying what was wrong; a second bad
-answer fails the stage with the model's answer shown, and nothing in the series changes. A stage's
+answer fails the stage with the model's answer shown, and nothing in the series changes (the Shot
+list keeps its first pass, scenes and shots, when the camera or acting pass fails). A run that is
+refused before anything is sent (no consent, no budget, over the cap) leaves the stage as it was. A stage's
 result is always saved into the series it was started for, even if another project was opened
 meanwhile.
 
@@ -38,6 +44,7 @@ meanwhile.
 - **Times** sit on 30 fps frames: each shot lasts its length, the first line starts 8 frames
   (about 0.25 s) into its shot and each next line follows after a short gap.
 - **Sizes:** 9:16 → 1080×1920, 16:9 → 1920×1080, 1:1 → 1080×1080.
+- The episode's lines must have voices first (Voices for that episode).
 - Every build is a new sequence; an earlier version you edited is never changed. The panel lists the
   versions; clicking one opens it.
 - Media goes into the project bin **Drama › Episode <n>**; reference pictures go into **Drama**.
@@ -49,18 +56,24 @@ meanwhile.
   link (`ui.click`, `ui.type`, `ui.key`): its buttons and fields are disabled in those passes.
 - A run that sends to a service asks for your OK first when the OK on file does not cover it, with
   the same prompt as Generate. "This time only" covers that run and is not kept.
-- **The series' cap** (`cap` in `series.json`): 40 pictures and 120 s of video by default. A References
-  run shows how many pictures it makes and how many the cap has left; a run that would pass the cap
-  sends nothing.
+- **The series' cap** (`cap` in `series.json`): 40 pictures and 120 s of video by default. The References
+  view shows the cap, the count used and Reset the count; only the person changes them (`drama.set`
+  refuses `/cap`). A References run shows how many pictures it makes and how many the cap has left; a
+  run that would pass the cap sends nothing.
 - **Agents** spend only with consent the person saved and within the agent budget (`docs/ai.md`);
-  the whole run is checked first, so an agent never sends part of a run it cannot afford.
+  the whole run is checked against the budget first. Each picture is still charged as it is sent, so
+  another FilmCraft spending the same budget at that moment can leave a run part-sent ("Only N
+  pictures were sent").
 - Writing (stages 1, 2, 3 and 5) is not charged to the agent budget; pictures are.
 
 ## Voices
 
 The voices are FilmCraft's own narration voices. The built-in ones need no download. The natural
-voices (Kokoro-82M, 336 MB) must be downloaded once: the Voices stage says so and offers the download
-(`download: true` from a script). Builds without natural voices say they cannot use them. **English
+voices (Kokoro-82M, 336 MB) must be downloaded once: the Voices stage says so. With "Download the
+natural voices" ticked, Run starts the download as a job (progress and Cancel in Jobs); run Voices again
+when it has finished. A script passes `download: true`, which downloads first and then speaks. Lines
+are spoken one at a time on the window's thread, so with natural voices the window can pause briefly
+for each long line. Builds without natural voices say they cannot use them. **English
 only for now:** a series in another language is refused ("Only English voices for now").
 
 ## Where files go

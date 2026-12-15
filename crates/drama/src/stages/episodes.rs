@@ -59,11 +59,17 @@ pub(super) fn apply(s: &mut Session, p: &PendingStage, text: &str) -> std::resul
                 return Err(format!("{REPLY_PROBLEM}episode {} does not end on a hook", i + 1));
             }
         }
+        // an episode found again keeps its shot list, voices and animatic versions until those run again
+        let mut old = std::mem::take(&mut series.episodes);
         series.episodes = reply
             .episodes
             .into_iter()
             .enumerate()
-            .map(|(i, e)| Episode { number: i as u32 + 1, title: e.title, summary: e.summary, hook: e.hook, text: e.text, ..Episode::default() })
+            .map(|(i, e)| {
+                let number = i as u32 + 1;
+                let kept = old.iter_mut().find(|o| o.number == number).map(std::mem::take).unwrap_or_default();
+                Episode { number, title: e.title, summary: e.summary, hook: e.hook, text: e.text, ..kept }
+            })
             .collect();
         series.set_stage(Stage::Episodes, Status::Ready, "");
         mark_changed(series, Stage::Episodes);

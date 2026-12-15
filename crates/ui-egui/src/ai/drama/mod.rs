@@ -205,8 +205,13 @@ fn body(s: &mut Session, ui: &mut Ui, d: &mut DramaUi, person: bool) -> Option<A
         && *series != before
     {
         if person {
-            // the stage whose result was edited keeps its state; later ones go stale
-            filmcraft_drama::mark_changed(series, stage);
+            // the stage whose result was edited keeps its state; later ones go stale (the cap is
+            // not a result)
+            let mut only_cap = before.clone();
+            only_cap.cap = series.cap.clone();
+            if only_cap != *series {
+                filmcraft_drama::mark_changed(series, stage);
+            }
             if let Err(e) = filmcraft_drama::save_open(s) {
                 d.message = e;
             }
@@ -250,7 +255,12 @@ fn stage_view(ui: &mut Ui, series: &mut Series, stage: Stage, d: &mut DramaUi) -
         if Button::new(UiLabel::from(label)).enabled(gate.is_ok() && !running && d.consent.is_none()).automation_key("drama.run").show(ui).clicked() {
             action = Some(Action::Run(run));
         }
-        if Button::new(tl!("Approve")).enabled(status == Status::Ready).automation_key("drama.approve").show(ui).clicked() {
+        if Button::new(tl!("Approve"))
+            .enabled(matches!(status, Status::Ready | Status::Stale) && gate.is_ok())
+            .automation_key("drama.approve")
+            .show(ui)
+            .clicked()
+        {
             action = Some(Action::Approve(stage));
         }
     });
@@ -330,9 +340,30 @@ fn start(s: &mut Session, run: &Run, ledger: Option<ConsentLedger>) -> Result<St
             filmcraft_drama::stages::references::run(s, what, CANDIDATES, &runner).map(|jobs| tlf!("Making {n} pictures…", n = jobs.len()))
         }
         Run::ShotList(ep) => filmcraft_drama::stages::shots::run(s, *ep, &runner).map(|_| tl!("Planning the shots…").to_owned()),
-        Run::Voices(ep, download) => filmcraft_drama::stages::voices::run(s, *ep, *download).map(|_| tl!("Speaking the lines…").to_owned()),
+        Run::Voices(ep, download) => {
+            if voices_step(!filmcraft_drama::stages::voices::missing_for(s, *ep).is_empty(), *download) == VoicesStep::Download {
+                return s
+                    .execute("tts.downloadVoices", json!({}))
+                    .map(|_| tl!("Downloading the natural voices (see Jobs): run Voices again when it has finished.").to_owned())
+                    .map_err(|e| e.to_string());
+            }
+            filmcraft_drama::stages::voices::run(s, *ep, false).map(|_| tl!("Speaking the lines…").to_owned())
+        }
         Run::Animatic(ep) => filmcraft_drama::stages::animatic::build(s, *ep).map(|(_, name)| tlf!("Built {name}", name = name)),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum VoicesStep {
+    /// Speak the lines (or say which voices are missing).
+    Speak,
+    /// Start the voice download as a job; the person runs Voices again when it has finished.
+    Download,
+}
+
+/// What Run does in Voices: a download the person asked for runs as a job, never on the window.
+fn voices_step(missing: bool, download: bool) -> VoicesStep {
+    if missing && download { VoicesStep::Download } else { VoicesStep::Speak }
 }
 
 /// `(id, name)` of every narration voice `tts.voices` lists.
@@ -399,8 +430,8 @@ fn act(app: &mut FilmcraftApp, d: &mut DramaUi, action: Action) {
             let voice =
                 filmcraft_drama::open_series(s).ok().and_then(|(_, x)| x.characters.iter().find(|c| c.id == id).map(|c| c.voice.clone())).unwrap_or_default();
             s.execute("tts.preview", json!({"sample": true, "voice": voice.voice, "pitch": voice.pitch, "pace": voice.pace}))
-                .map(|_| String::new())
                 .map_err(|e| e.to_string())
+                .and_then(|_| app.play_tts_preview().map(|_| String::new()))
         }
         Action::PlayLine(speaker, text) => {
             let voice = filmcraft_drama::open_series(s)
@@ -408,13 +439,25 @@ fn act(app: &mut FilmcraftApp, d: &mut DramaUi, action: Action) {
                 .and_then(|(_, x)| x.characters.iter().find(|c| c.id == speaker).map(|c| c.voice.clone()))
                 .unwrap_or_default();
             s.execute("tts.preview", json!({"text": text, "voice": voice.voice, "pitch": voice.pitch, "pace": voice.pace}))
-                .map(|_| String::new())
                 .map_err(|e| e.to_string())
+                .and_then(|_| app.play_tts_preview().map(|_| String::new()))
         }
         Action::OpenSequence(id) => s.execute("sequence.open", json!({"item": id})).map(|_| String::new()).map_err(|e| e.to_string()),
     };
     match result {
         Ok(m) => d.message = m,
         Err(why) => d.message = why,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VoicesStep, voices_step};
+
+    #[test]
+    fn a_missing_voice_download_starts_as_a_job() {
+        assert_eq!(voices_step(true, true), VoicesStep::Download);
+        assert_eq!(voices_step(true, false), VoicesStep::Speak, "Voices then says what is missing");
+        assert_eq!(voices_step(false, true), VoicesStep::Speak);
     }
 }

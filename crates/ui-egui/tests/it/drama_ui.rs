@@ -162,3 +162,59 @@ fn references_show_the_cap_before_making() {
         assert!(text.contains("4 pictures; 40 left in this series' cap"), "{cap}");
     });
 }
+
+#[test]
+fn a_stale_stage_can_be_approved_in_the_panel() {
+    sandbox("drama_ui::a_stale_stage_can_be_approved_in_the_panel", |dir| {
+        let mut d = Driver::with_drama(saved_with_series(dir));
+        d.set_stage(Stage::Story, Status::Approved);
+        d.set_stage(Stage::Episodes, Status::Stale);
+        d.person_clicks("drama.stage.episodes");
+        d.wait_for("drama.approve");
+        d.person_clicks("drama.approve");
+        d.wait_until("Episodes is approved as it is", |d| d.series().stage(Stage::Episodes) == Status::Approved);
+    });
+}
+
+#[test]
+fn the_person_can_reset_the_caps_count_and_it_marks_nothing_stale() {
+    sandbox("drama_ui::the_person_can_reset_the_caps_count_and_it_marks_nothing_stale", |dir| {
+        let mut d = Driver::with_drama(saved_with_series(dir));
+        for st in [Stage::Story, Stage::Episodes, Stage::Cast, Stage::References, Stage::ShotList] {
+            d.set_stage(st, Status::Approved);
+        }
+        {
+            let s = &mut d.app().session;
+            state(s).series.as_mut().unwrap().cap.used_images = 40;
+            filmcraft_drama::save_open(s).unwrap();
+        }
+        d.person_clicks("drama.stage.references");
+        d.wait_for("drama.cap.images");
+        d.wait_for("drama.cap.reset");
+        d.person_clicks("drama.cap.reset");
+        d.wait_until("the count is reset", |d| d.series().cap.used_images == 0);
+        assert_eq!(d.series().stage(Stage::ShotList), Status::Approved, "the cap is not a result: nothing goes stale");
+    });
+}
+
+#[test]
+fn play_sounds_the_line() {
+    sandbox("drama_ui::play_sounds_the_line", |dir| {
+        let mut d = Driver::with_drama(saved_with_series(dir));
+        for st in [Stage::Story, Stage::Episodes, Stage::Cast, Stage::References, Stage::ShotList] {
+            d.set_stage(st, Status::Approved);
+        }
+        {
+            let s = &mut d.app().session;
+            state(s).series.as_mut().unwrap().characters[0].voice.voice = "basic-female".into();
+            filmcraft_drama::save_open(s).unwrap();
+        }
+        d.person_clicks("drama.stage.voices");
+        d.wait_for("drama.voice.1.1");
+        d.person_clicks("drama.voice.1.1");
+        // with no audio device (as on a test machine) playing says so instead of staying silent
+        d.wait_until("the line plays, or says why it cannot", |d| {
+            d.app().playback.tts_preview || d.find_element("drama.message").is_some_and(|m| m.to_string().contains("audio"))
+        });
+    });
+}

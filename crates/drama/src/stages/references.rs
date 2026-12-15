@@ -149,10 +149,8 @@ pub fn run(s: &mut Session, what: &What, n: u32, runner: &Runner) -> std::result
     let (_, series) = open_series(s)?;
     series.cap.used_images += jobs.len() as u32;
     if jobs.is_empty() {
-        let why = first_error.unwrap_or_else(|| "Nothing was sent".into());
-        series.set_stage(Stage::References, Status::Failed, why.clone());
-        save_open(s)?;
-        return Err(why);
+        // nothing was sent: the stage stays as it was
+        return Err(first_error.unwrap_or_else(|| "Nothing was sent".into()));
     }
     let message = first_error.map_or_else(|| "Making pictures…".to_owned(), |why| format!("Only {} pictures were sent: {why}", jobs.len()));
     series.set_stage(Stage::References, Status::Running, message);
@@ -247,7 +245,8 @@ pub fn pick(s: &mut Session, target: &RefTarget, candidate: Option<usize>) -> st
     let old = p.chosen;
     p.history.push(old);
     p.chosen = candidate;
-    mark_changed(series, Stage::References);
+    // a pick changes only the animatic's pictures
+    mark_changed(series, Stage::Voices);
     save_open(s)
 }
 
@@ -260,7 +259,7 @@ pub fn undo_pick(s: &mut Session, target: &RefTarget) -> std::result::Result<(),
     let p = pick_mut(series, target).ok_or("There is no such outfit or location")?;
     let previous = p.history.pop().ok_or("There is no pick to undo")?;
     p.chosen = previous;
-    mark_changed(series, Stage::References);
+    mark_changed(series, Stage::Voices);
     save_open(s)
 }
 

@@ -6,6 +6,7 @@ use craft::ui::display::{Shade, Text};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label as UiLabel;
 use craft::ui::style::TypeRole;
+use craft::ui::text::NumberField;
 use egui::Ui;
 use filmcraft_drama::RefTarget;
 use filmcraft_drama::model::{Pick, Series, Stage};
@@ -104,6 +105,30 @@ fn references(ui: &mut Ui, series: &mut Series) -> Option<Action> {
     let n = targets as u32 * CANDIDATES;
     let cap = tlf!("{n} pictures; {left} left in this series' cap", n = n, left = series.cap.images_left());
     Text::new(UiLabel::from(cap)).automation_key("drama.references.cap").show(ui);
+    ui.horizontal(|ui| {
+        let images = NumberField::new(tl!("Pictures cap").to_owned(), Bind::given(Some(f64::from(series.cap.images))))
+            .range(0.0..=1000.0)
+            .step(1.0)
+            .automation_key("drama.cap.images")
+            .show(ui);
+        if let Some(Some(v)) = images.edit.events.landed().copied() {
+            series.cap.images = v.round() as u32;
+        }
+        let seconds = NumberField::new(tl!("Video seconds cap").to_owned(), Bind::given(Some(f64::from(series.cap.video_seconds))))
+            .range(0.0..=3600.0)
+            .step(10.0)
+            .automation_key("drama.cap.seconds")
+            .show(ui);
+        if let Some(Some(v)) = seconds.edit.events.landed().copied() {
+            series.cap.video_seconds = v.round() as u32;
+        }
+        let used = tlf!("{n} used", n = series.cap.used_images);
+        Text::new(UiLabel::from(used)).shade(Shade::Muted).show(ui);
+        if Button::new(tl!("Reset the count")).automation_key("drama.cap.reset").show(ui).clicked() {
+            series.cap.used_images = 0;
+            series.cap.used_video_seconds = 0;
+        }
+    });
     Text::new(tl!("The pictures are also in the project's Drama bin, where you can look at them.")).shade(Shade::Muted).show(ui);
     let mut action = None;
     for c in &series.characters {

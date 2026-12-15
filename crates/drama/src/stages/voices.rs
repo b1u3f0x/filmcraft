@@ -50,6 +50,13 @@ fn missing_voices(s: &mut Session) -> Vec<String> {
     v["voices"].as_array().into_iter().flatten().filter(|x| x["installed"] == json!(false)).filter_map(|x| x["id"].as_str().map(str::to_owned)).collect()
 }
 
+/// The voices `episode`'s speakers use that are not installed yet (none when no series is open).
+pub fn missing_for(s: &mut Session, episode: u32) -> Vec<String> {
+    let Ok((_, series)) = open_series(s) else { return Vec::new() };
+    let used = voices_used(series, episode);
+    missing_voices(s).into_iter().filter(|v| used.contains(v)).collect()
+}
+
 /// The voices the episode's speakers use.
 fn voices_used(series: &Series, episode: u32) -> Vec<String> {
     let mut out: Vec<String> = series
@@ -96,6 +103,10 @@ pub fn run(s: &mut Session, episode: u32, download: bool) -> std::result::Result
             ));
         }
         s.execute("tts.downloadVoices", json!({"wait": true})).map_err(|e| format!("The natural voices could not be downloaded: {e}"))?;
+        let still: Vec<String> = missing_voices(s).into_iter().filter(|v| used.contains(v)).collect();
+        if !still.is_empty() {
+            return Err(format!("The natural voices could not be downloaded ({} still missing)", still.join(", ")));
+        }
     }
     let (_, series) = open_series(s)?;
     let ep = series.episodes.iter_mut().find(|e| e.number == episode).ok_or("the episode was removed")?;

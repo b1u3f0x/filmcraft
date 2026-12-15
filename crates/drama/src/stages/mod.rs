@@ -66,20 +66,17 @@ impl Runner {
 /// # Errors
 /// No series open, or the job could not start (the stage is then marked failed).
 pub(crate) fn begin(s: &mut Session, stage: Stage, prompt: String, episode: Option<u32>, pass: u8, runner: &Runner) -> Result<u64, String> {
-    let (folder, series) = open_series(s)?;
+    let (folder, _) = open_series(s)?;
+    // nothing changes until the job has started: a refused run leaves the stage as it was
+    let job = filmcraft_ai::write::start(s, prompt.clone(), runner.caller, runner.ledger.clone())?;
+    let (_, series) = open_series(s)?;
     series.set_stage(stage, Status::Running, "Writing…");
     save_open(s)?;
-    match filmcraft_ai::write::start(s, prompt.clone(), runner.caller, runner.ledger.clone()) {
-        Ok(job) => {
+    {
+        {
             let p = PendingStage { job, stage, folder, attempt: 1, prompt, episode, pass, caller: runner.caller, ledger: runner.ledger.clone() };
             state(s).pending.push(p);
             Ok(job)
-        }
-        Err(why) => {
-            let (_, series) = open_series(s)?;
-            series.set_stage(stage, Status::Failed, why.clone());
-            save_open(s)?;
-            Err(why)
         }
     }
 }

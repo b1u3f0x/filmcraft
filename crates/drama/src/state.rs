@@ -104,9 +104,20 @@ pub fn save_open(s: &mut Session) -> Result<(), String> {
 }
 
 /// Opens `series` (saved in `folder`) on the session.
-pub(crate) fn set_open(s: &mut Session, folder: PathBuf, series: Series) {
+pub(crate) fn set_open(s: &mut Session, folder: PathBuf, mut series: Series) {
     let epoch = s.document_epoch;
     let st = state(s);
+    // a stage saved as running with no job here was left by a FilmCraft that closed
+    let live = |stage: Stage| match stage {
+        Stage::References => st.refs.iter().any(|r| r.folder == folder),
+        Stage::Voices => st.voices.iter().any(|r| r.folder == folder),
+        _ => st.pending.iter().any(|p| p.folder == folder && p.stage == stage),
+    };
+    for stage in Stage::ALL {
+        if series.stage(stage) == Status::Running && !live(stage) {
+            series.set_stage(stage, Status::Failed, "FilmCraft closed while this was running: run it again");
+        }
+    }
     st.folder = Some(folder);
     st.series = Some(series);
     st.epoch = epoch;
@@ -129,12 +140,13 @@ pub fn mark_changed(series: &mut Series, stage: Stage) {
     let Some(at) = Stage::ALL.iter().position(|&s| s == stage) else { return };
     for later in &Stage::ALL[at + 1..] {
         if matches!(series.stage(*later), Status::Ready | Status::Approved) {
-            series.set_stage(*later, Status::Stale, "An earlier stage changed; run this again");
+            series.set_stage(*later, Status::Stale, "An earlier stage changed: approve this as it is, or run it again");
         }
     }
 }
 
-/// Approves a ready stage, opening the next. Approving is the person's: agents are refused.
+/// Approves a ready stage, or a stale one as it is, opening the next. Approving is the person's:
+/// agents are refused.
 ///
 /// # Errors
 /// An agent asked, no series is open, the stage is not ready, or the series could not be saved.
@@ -143,9 +155,10 @@ pub fn approve(s: &mut Session, stage: Stage, caller: Caller) -> Result<(), Stri
         return Err("Approving is yours: press Approve in Drama Studio".into());
     }
     let (_, series) = open_series(s)?;
-    if series.stage(stage) != Status::Ready {
+    if !matches!(series.stage(stage), Status::Ready | Status::Stale) {
         return Err(format!("{} is not ready to approve", stage.label()));
     }
+    can_run(series, stage)?;
     series.set_stage(stage, Status::Approved, "");
     save_open(s)
 }
