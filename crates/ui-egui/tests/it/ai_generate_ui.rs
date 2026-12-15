@@ -355,3 +355,144 @@ fn regenerate_opens_the_dialog_filled_in() {
         assert_eq!(d.pending(), 0, "the menu row started nothing");
     });
 }
+
+/// The prompt shown in the dialog now.
+fn prompt_text(d: &mut Driver) -> String {
+    d.find_element("ai.generate.prompt").unwrap()["value"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Makes one picture as the person (agreeing this time only) and returns its item.
+fn make_one(d: &mut Driver, prompt: &str) -> u64 {
+    d.person_describes(prompt);
+    d.person_clicks("ai.generate.make");
+    d.wait_for("ai.generate.consent");
+    let allow = d.button_at(craft_ai_egui::ALLOW);
+    d.person_clicks_at(allow);
+    d.wait_until("the result is imported", |d| !ai_bin_items(d).is_empty());
+    *ai_bin_items(d).last().unwrap()
+}
+
+/// An agent's `ai.openGenerate` while the person's dialog is open is dropped: what the person
+/// sees is what Make sends.
+#[test]
+fn agent_open_does_not_replace_an_open_dialog() {
+    sandbox("ai_generate_ui::agent_open_does_not_replace_an_open_dialog", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        let item = make_one(&mut d, "A glass teapot");
+        d.ok("ui.menu.invoke", json!({"id": "ai.openGenerate"}));
+        d.wait_for("ai.generate.make");
+        d.person_describes("Mine");
+        d.exec("ai.openGenerate", json!({"item": item, "variations": 4}));
+        d.frames(5);
+        assert_eq!(prompt_text(&mut d), "Mine");
+        assert!(!d.has("ai.generate.takes"), "the agent's four takes did not replace the dialog");
+    });
+}
+
+/// A click that lands where Make will be, in the pass a dialog first appears, does nothing.
+#[test]
+fn make_in_the_pass_the_dialog_appears_is_ignored() {
+    sandbox("ai_generate_ui::make_in_the_pass_the_dialog_appears_is_ignored", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        let item = make_one(&mut d, "A glass teapot");
+        d.exec("ai.openGenerate", json!({"item": item}));
+        d.wait_for("ai.generate.make");
+        let [x, y, w, h] = d.element("ai.generate.make").unwrap();
+        let make = egui::pos2(x + w / 2.0, y + h / 2.0);
+        d.person_clicks("ai.generate.cancel");
+        assert!(!d.has("ai.generate.make"));
+        let pending = d.pending();
+        // the request and the person's click arrive in the same frame
+        filmcraft_ai::state(&mut d.app().session).open_generate = Some(filmcraft_ai::OpenGenerate { item: Some(item), ..Default::default() });
+        let events = &mut d.harness.input_mut().events;
+        events.push(egui::Event::PointerMoved(make));
+        for pressed in [true, false] {
+            events.push(egui::Event::PointerButton { pos: make, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        d.frames(5);
+        assert!(d.has("ai.generate.make"), "the dialog opened");
+        assert!(!d.has("ai.generate.consent"), "Make did nothing in its first pass");
+        assert_eq!(d.pending(), pending);
+    });
+}
+
+/// While the consent prompt is open the fields are locked: Allow sends what the prompt is for.
+#[test]
+fn consent_locks_the_fields() {
+    sandbox("ai_generate_ui::consent_locks_the_fields", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_describes("A paper boat");
+        d.person_clicks("ai.generate.make");
+        d.wait_for("ai.generate.consent");
+        d.person_describes(" on fire");
+        assert_eq!(prompt_text(&mut d), "A paper boat", "the description is locked");
+        let allow = d.button_at(craft_ai_egui::ALLOW);
+        d.person_clicks_at(allow);
+        d.wait_until("the result is imported", |d| ai_bin_items(d).len() == 1);
+        let item = ai_bin_items(&mut d)[0];
+        let path = match &d.app().session.project.item(filmcraft_project::ItemId(item)).unwrap().as_media().unwrap().media {
+            filmcraft_project::MediaRef::File { path } => PathBuf::from(path),
+            other => panic!("not a file: {other:?}"),
+        };
+        assert_eq!(filmcraft_ai::read_sidecar(&path).unwrap().prompt, "A paper boat");
+    });
+}
+
+/// After a Deny, the next Make that starts closes the dialog (no stale message holds it open
+/// for a second, paid Make).
+#[test]
+fn deny_then_make_closes_the_dialog() {
+    sandbox("ai_generate_ui::deny_then_make_closes_the_dialog", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_describes("A kite");
+        d.person_clicks("ai.generate.make");
+        d.wait_for("ai.generate.consent");
+        let deny = d.button_at(craft_ai_egui::DENY);
+        d.person_clicks_at(deny);
+        assert!(d.has("ai.generate.message"), "Nothing was sent.");
+        assert_eq!(d.pending(), 0);
+        d.person_clicks("ai.generate.make");
+        d.wait_for("ai.generate.consent");
+        let allow = d.button_at(craft_ai_egui::ALLOW);
+        d.person_clicks_at(allow);
+        d.frames(3);
+        assert!(!d.has("ai.generate.make"), "the dialog closed once the take started");
+        d.wait_until("the result is imported", |d| ai_bin_items(d).len() == 1);
+    });
+}
+
+/// A choice list the person left open takes no choice from control input.
+#[test]
+fn control_input_cannot_choose_in_an_open_select() {
+    sandbox("ai_generate_ui::control_input_cannot_choose_in_an_open_select", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_clicks("ai.generate.shape");
+        let ids = d.ids("ai.generate.shape");
+        let square = ids.iter().find(|id| id.ends_with("1x1")).cloned().unwrap_or_else(|| panic!("the 1:1 row is listed: {ids:?}"));
+        let _ = d.call("ui.click", json!({"id": square}));
+        d.frames(3);
+        assert_eq!(d.find_element("ai.generate.shape").unwrap()["value"], json!("9:16"), "the agent chose nothing");
+        // the person can
+        if !d.has(&square) {
+            d.person_clicks("ai.generate.shape");
+        }
+        d.person_clicks(&square);
+        assert_eq!(d.find_element("ai.generate.shape").unwrap()["value"], json!("1:1"));
+    });
+}
+
+/// The start picture's whole path is shown: that file is uploaded.
+#[test]
+fn start_picture_path_is_shown() {
+    sandbox("ai_generate_ui::start_picture_path_is_shown", |dir| {
+        let mut d = Driver::with_generate(dir, true);
+        d.person_clicks("ai.generate.cancel");
+        let picture = dir.join("deep").join("start.png");
+        std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        std::fs::write(&picture, png()).unwrap();
+        d.exec("ai.openGenerate", json!({"start": picture.to_string_lossy()}));
+        d.wait_for("ai.generate.startPath");
+        let line = d.find_element("ai.generate.startPath").unwrap();
+        assert!(line.to_string().contains("deep"), "the whole path: {line}");
+    });
+}

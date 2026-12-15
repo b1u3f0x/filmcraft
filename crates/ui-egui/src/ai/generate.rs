@@ -7,11 +7,17 @@
 //! that remembers is saved to the consent file ("this time only" covers the jobs being started and
 //! nothing else). The jobs run as `Caller::Person`, outside the agent budget, so the dialog is the
 //! person's alone: in a pass of control input it is drawn disabled and its fields give up the
-//! keyboard ([`super::release_focus`]). An agent can open and fill nothing it could not send through
-//! `ai.generate` within its budget, and it can neither press Make nor agree in the prompt.
+//! keyboard ([`super::release_focus`]). An agent may propose a request (`ai.openGenerate` opens the
+//! dialog filled in); only the person can approve it and pay: control input can neither press Make,
+//! change a field, nor agree in the prompt.
+//!
+//! What the person approves is what was drawn: a request to open never replaces a dialog that is
+//! already open (it is dropped), Make and Allow are refused in the pass a dialog first appears,
+//! the fields are locked while the consent prompt is open, and the start picture's full path is
+//! shown, since that file is uploaded.
 //!
 //! Automation keys: `ai.generate` (the dialog), `ai.generate.kind`, `.prompt`, `.start`, `.shape`,
-//! `.length`, `.model`, `.setup` (Set up AI…, when the tool can't run), `.takes`, `.estimate`,
+//! `.length`, `.startPath`, `.model`, `.setup` (Set up AI…, when the tool can't run), `.takes`, `.estimate`,
 //! `.cancel`, `.make`, `.message`, `.consent` (the prompt's heading); `ai.jobs` (the progress card)
 //! and `ai.jobs.<job>`.
 
@@ -90,6 +96,9 @@ struct Form {
     consent: Option<Consent>,
     /// The result of the last action.
     message: String,
+    /// The dialog has been drawn in an earlier pass: until then Make and Allow act on nothing, so
+    /// the person never approves what they have not seen.
+    drawn: bool,
 }
 
 struct Consent {
@@ -117,6 +126,7 @@ impl Form {
             plan: None,
             consent: None,
             message: String::new(),
+            drawn: false,
         };
         if let Some(item) = open.item {
             match filmcraft_ai::request_for_item(s, item) {
@@ -199,8 +209,11 @@ pub(crate) fn frame(app: &mut FilmcraftApp, ui: &mut Ui) {
         return;
     }
     let mut g = std::mem::take(app.session.extensions.get_or_insert_with(GenerateUi::default));
-    if let Some(open) = asked {
-        g.form = Some(Form::open(&app.session, open));
+    match (asked, g.form.is_some()) {
+        (Some(open), false) => g.form = Some(Form::open(&app.session, open)),
+        // the person's dialog stays as they see it: a request to open another is dropped
+        (Some(_), true) => log::info!("AI: Generate… is already open; the request to open it again was dropped"),
+        (None, _) => {}
     }
     let person = !app.synthetic_pass;
     if !person {
@@ -219,6 +232,7 @@ pub(crate) fn frame(app: &mut FilmcraftApp, ui: &mut Ui) {
 fn dialog(app: &mut FilmcraftApp, ui: &mut Ui, g: &mut GenerateUi, person: bool) {
     let Some(form) = g.form.as_mut() else { return };
     form.refresh(&mut app.session);
+    let seen = form.drawn;
     let selected = selected_picture(&app.session);
     let mut open = true;
     let shown = Dialog::new(tl!("Generate"))
@@ -232,16 +246,23 @@ fn dialog(app: &mut FilmcraftApp, ui: &mut Ui, g: &mut GenerateUi, person: bool)
             let live = !ui.is_sizing_pass();
             let salt = if live { "ai.generate.body" } else { "ai.generate.sizing" };
             // One rule for control input: the whole dialog is disabled in its passes.
-            let action = ui.push_id(salt, |ui| ui.add_enabled_ui(person, |ui| ui.vertical(|ui| body(ui, form, selected.as_deref())).inner).inner).inner;
+            let action = ui.push_id(salt, |ui| ui.add_enabled_ui(person, |ui| ui.vertical(|ui| body(ui, form, selected.as_deref(), person)).inner).inner).inner;
             action.filter(|_| live)
         });
     g.last_rect = Some(shown.output.response.rect);
+    if let Some(form) = g.form.as_mut() {
+        form.drawn = true;
+    }
     if !open {
         g.form = None;
         return;
     }
     // Belt and braces: a control-input pass acts on nothing here, whatever was reported.
     let Some(action) = shown.inner.flatten().filter(|_| person) else { return };
+    // Make and Allow only act on a dialog the person has seen as it is
+    if !seen && matches!(action, Action::Make | Action::Consent(_)) {
+        return;
+    }
     match action {
         Action::Close => g.form = None,
         Action::SetUp => {
@@ -257,45 +278,10 @@ fn dialog(app: &mut FilmcraftApp, ui: &mut Ui, g: &mut GenerateUi, person: bool)
 }
 
 /// The dialog's rows, laid out as the spec's sketch; the action the person took.
-fn body(ui: &mut Ui, f: &mut Form, selected: Option<&Path>) -> Option<Action> {
-    let mut action = None;
-    let kinds = [Entry::new(0u8, tl!("Picture")).key("picture"), Entry::new(1u8, tl!("Clip")).key("clip")];
-    let kind = u8::from(f.kind == Kind::Clip);
-    if let Some(k) = Segmented::new(tl!("Picture or clip"), Bind::given(kind), &kinds).automation_key("ai.generate.kind").show(ui).value().copied() {
-        f.kind = if k == 1 { Kind::Clip } else { Kind::Picture };
-    }
-    ui.horizontal(|ui| {
-        Text::new(tl!("Description")).show(ui);
-        TextField::new(tl!("Description"), Bind::bound(&mut f.prompt))
-            .wraps()
-            .lines(2)
-            .max_lines(6)
-            .width_chars(40)
-            .automation_key("ai.generate.prompt")
-            .show(ui);
-    });
-    if f.kind == Kind::Clip {
-        ui.horizontal(|ui| {
-            Text::new(tl!("Start from")).show(ui);
-            if let Some(picked) = start_select(ui, f, selected) {
-                action = Some(picked);
-            }
-        });
-    }
-    ui.horizontal(|ui| {
-        Text::new(tl!("Shape")).show(ui);
-        let shapes: Vec<_> = SHAPES.iter().map(|s| Entry::new((*s).to_owned(), (*s).to_owned()).key(s.replace(':', "x"))).collect();
-        if let Some(shape) = Select::new(tl!("Shape"), Bind::given(f.aspect.clone()), &shapes).automation_key("ai.generate.shape").show(ui).value().cloned() {
-            f.aspect = shape;
-        }
-        if f.kind == Kind::Clip {
-            Text::new(tl!("Length")).show(ui);
-            let lengths: Vec<_> = LENGTHS.map(|n| Entry::new(n, tlf!("{n} s", n = n)).key(n.to_string())).collect();
-            if let Some(n) = Select::new(tl!("Length"), Bind::given(f.seconds), &lengths).automation_key("ai.generate.length").show(ui).value().copied() {
-                f.seconds = n;
-            }
-        }
-    });
+fn body(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> Option<Action> {
+    // Locked while the consent prompt is open: the prompt is for the request as it stands.
+    let editable = f.consent.is_none();
+    let mut action = ui.add_enabled_ui(editable, |ui| fields(ui, f, selected, person && editable)).inner;
     ui.horizontal(|ui| {
         Text::new(tl!("Model")).show(ui);
         match &f.status {
@@ -344,9 +330,64 @@ fn body(ui: &mut Ui, f: &mut Form, selected: Option<&Path>) -> Option<Action> {
     action
 }
 
+/// The request's fields; changes count only in the person's passes. Start from ▸ File… is the
+/// action it returns.
+fn fields(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> Option<Action> {
+    let mut action = None;
+    let kinds = [Entry::new(0u8, tl!("Picture")).key("picture"), Entry::new(1u8, tl!("Clip")).key("clip")];
+    let kind = u8::from(f.kind == Kind::Clip);
+    if let Some(k) =
+        Segmented::new(tl!("Picture or clip"), Bind::given(kind), &kinds).automation_key("ai.generate.kind").show(ui).value().copied().filter(|_| person)
+    {
+        f.kind = if k == 1 { Kind::Clip } else { Kind::Picture };
+    }
+    ui.horizontal(|ui| {
+        Text::new(tl!("Description")).show(ui);
+        TextField::new(tl!("Description"), Bind::bound(&mut f.prompt))
+            .wraps()
+            .lines(2)
+            .max_lines(6)
+            .width_chars(40)
+            .automation_key("ai.generate.prompt")
+            .show(ui);
+    });
+    if f.kind == Kind::Clip {
+        ui.horizontal(|ui| {
+            Text::new(tl!("Start from")).show(ui);
+            if let Some(picked) = start_select(ui, f, selected, person) {
+                action = Some(picked);
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        Text::new(tl!("Shape")).show(ui);
+        let shapes: Vec<_> = SHAPES.iter().map(|s| Entry::new((*s).to_owned(), (*s).to_owned()).key(s.replace(':', "x"))).collect();
+        if let Some(shape) =
+            Select::new(tl!("Shape"), Bind::given(f.aspect.clone()), &shapes).automation_key("ai.generate.shape").show(ui).value().cloned().filter(|_| person)
+        {
+            f.aspect = shape;
+        }
+        if f.kind == Kind::Clip {
+            Text::new(tl!("Length")).show(ui);
+            let lengths: Vec<_> = LENGTHS.map(|n| Entry::new(n, tlf!("{n} s", n = n)).key(n.to_string())).collect();
+            if let Some(n) =
+                Select::new(tl!("Length"), Bind::given(f.seconds), &lengths).automation_key("ai.generate.length").show(ui).value().copied().filter(|_| person)
+            {
+                f.seconds = n;
+            }
+        }
+    });
+    if let Some(start) = f.start.as_ref().filter(|_| f.kind == Kind::Clip) {
+        // the whole path: this file is uploaded
+        let sends = tlf!("Sends {path}", path = start.display());
+        Text::new(UiLabel::from(sends)).shade(Shade::Muted).automation_key("ai.generate.startPath").show(ui);
+    }
+    action
+}
+
 /// The Start from row: none, the start picture in use, the picture selected in the project, or a
 /// file to pick.
-fn start_select(ui: &mut Ui, f: &mut Form, selected: Option<&Path>) -> Option<Action> {
+fn start_select(ui: &mut Ui, f: &mut Form, selected: Option<&Path>, person: bool) -> Option<Action> {
     const NONE: u8 = 0;
     const CURRENT: u8 = 1;
     const SELECTED: u8 = 2;
@@ -360,7 +401,7 @@ fn start_select(ui: &mut Ui, f: &mut Form, selected: Option<&Path>) -> Option<Ac
     entries.push(Entry::new(SELECTED, tl!("Selected project picture").to_owned()).key("selected").enabled(other.is_some()));
     entries.push(Entry::new(FILE, tl!("File…").to_owned()).key("file"));
     let current = if f.start.is_some() { CURRENT } else { NONE };
-    match Select::new(tl!("Start from"), Bind::given(current), &entries).automation_key("ai.generate.start").show(ui).value().copied() {
+    match Select::new(tl!("Start from"), Bind::given(current), &entries).automation_key("ai.generate.start").show(ui).value().copied().filter(|_| person) {
         Some(NONE) => {
             f.start = None;
             f.end = None;
@@ -407,13 +448,14 @@ fn pick_start(app: &mut FilmcraftApp) {
 /// Make: plans the request, then starts it or asks for the person's OK first.
 fn make(app: &mut FilmcraftApp, g: &mut GenerateUi) {
     let Some(form) = g.form.as_mut() else { return };
+    form.message.clear();
     let req = form.request();
     match generate::plan(&mut app.session, &req) {
         Err(why) => form.message = why,
         Ok(view) if view.needs_consent => form.consent = Some(Consent { request: req, view, prompt: ConsentPromptState::default() }),
-        Ok(_) => {
+        Ok(view) => {
             let ledger = filmcraft_ai::state(&mut app.session).ledger.clone();
-            start_takes(app, g, req, ledger);
+            start_takes(app, g, req, view.estimate, ledger, None);
         }
     }
 }
@@ -423,32 +465,45 @@ fn make(app: &mut FilmcraftApp, g: &mut GenerateUi) {
 fn consent(app: &mut FilmcraftApp, g: &mut GenerateUi, choice: TimedConsentChoice) {
     let Some(form) = g.form.as_mut() else { return };
     let Some(c) = form.consent.take() else { return };
+    form.message.clear();
+    if form.request() != c.request {
+        // the fields are locked while the prompt is open; should they differ anyway, ask again
+        form.message = tl!("The request changed: press Make again.").to_owned();
+        return;
+    }
     let TimedConsentChoice::Allow(term) = choice else {
         form.message = tl!("Nothing was sent.").to_owned();
         return;
     };
     let ai = filmcraft_ai::state(&mut app.session);
     let for_job = ai.ledger.agree(&c.view.disclosure, term, now_secs());
+    let mut note = None;
     if term.remembers() {
         let saved = match ai.tools.as_ref().ok().and_then(|t| t.client().consent_file()) {
             Some(file) => file.save(&ai.ledger).map_err(|e| e.message),
             None => Err(tl!("there is no AI folder").to_owned()),
         };
         if let Err(why) = saved {
-            form.message = tlf!("Your OK could not be saved, so FilmCraft will ask again next time: {why}", why = why);
+            note = Some(tlf!("Your OK could not be saved, so FilmCraft will ask again next time: {why}", why = why));
         }
     }
-    start_takes(app, g, c.request, for_job);
+    start_takes(app, g, c.request, c.view.estimate, for_job, note);
 }
 
-/// Starts the dialog's takes as the person's jobs; the dialog closes once one is running.
-fn start_takes(app: &mut FilmcraftApp, g: &mut GenerateUi, req: GenerateRequest, ledger: craft_ai_core::ConsentLedger) {
+/// Starts the dialog's takes as the person's jobs. Once one runs the dialog closes (a second Make
+/// would pay again); `note` and any take that could not start go to the status line. When none
+/// starts, the dialog stays open with the reason.
+fn start_takes(
+    app: &mut FilmcraftApp,
+    g: &mut GenerateUi,
+    req: GenerateRequest,
+    estimate: Option<CostEstimate>,
+    ledger: craft_ai_core::ConsentLedger,
+    note: Option<String>,
+) {
     let Some(form) = g.form.as_mut() else { return };
-    let estimate = match &form.plan {
-        Some(Ok(view)) => view.estimate.clone(),
-        _ => None,
-    };
     let mut started = 0;
+    let mut failed = None;
     for _ in 0..form.variations {
         match generate::start(&mut app.session, req.clone(), Caller::Person, Some(ledger.clone())) {
             Ok(job) => {
@@ -456,13 +511,19 @@ fn start_takes(app: &mut FilmcraftApp, g: &mut GenerateUi, req: GenerateRequest,
                 started += 1;
             }
             Err(why) => {
-                form.message = why;
+                failed = Some(why);
                 break;
             }
         }
     }
-    if started > 0 && form.message.is_empty() {
-        g.form = None;
+    if started == 0 {
+        form.message = [note, failed].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        return;
+    }
+    g.form = None;
+    let status: Vec<String> = [note, failed].into_iter().flatten().collect();
+    if !status.is_empty() {
+        app.ui.status = status.join(" ");
     }
 }
 
