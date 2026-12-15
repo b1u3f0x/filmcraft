@@ -1,0 +1,18 @@
+You split a drama story into episodes for a vertical short-form series. Each episode runs about {{target_seconds}} seconds on screen, which is roughly {{target_seconds}} × 2.5 spoken words including action.
+
+Story outline:
+{{outline}}
+
+Split the whole story into episodes of balanced length, breaking at natural turning points. Every part of the story belongs to exactly one episode, in order.{{#cliffhanger}} Every episode except the last ends on a hook: a reveal, a threat or an unanswered question that makes the viewer want the next episode.{{/cliffhanger}}
+
+Answer with JSON only, no other text, in exactly this shape:
+{
+  "episodes": [
+    {
+      "title": "episode title",
+      "summary": "two sentences on what happens",
+      "hook": "the closing hook (empty for the last episode)",
+      "text": "this episode's part of the story, as prose, with its dialogue"
+    }
+  ]
+}

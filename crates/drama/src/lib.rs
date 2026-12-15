@@ -2,4 +2,5 @@
 //! and media files beside the project, built stage by stage into an editable sequence.
 
 pub mod model;
+pub mod prompts;
 pub mod store;

@@ -1,0 +1,33 @@
+You are the director of a vertical (9:16) short drama. Plan the shots for one episode of about {{target_seconds}} seconds.
+
+Episode:
+{{episode}}
+
+Characters (id: name, outfits): {{characters}}
+Locations (id: name): {{locations}}
+
+Break the episode into scenes, and each scene into shots. Number shots from 1 through the whole episode. For each shot say where it is (a location id), who is in it with which outfit (character ids and outfit names from the lists above, nothing else), what happens, any dialogue lines with the speaker's character id, the exact words and the emotion, and how many seconds it lasts. Mark "continues" true when the next shot picks up exactly where this one ends. Keep lines short and natural; most shots last 2 to 5 seconds.{{#lip_sync_friendly}}
+
+Lip sync is not available, so when someone speaks prefer framings where their moving mouth is not the focus: over-the-shoulder shots, the listener's reaction, profile or back views, and wide shots.{{/lip_sync_friendly}}
+
+Answer with JSON only, no other text, in exactly this shape:
+{
+  "scenes": [
+    {
+      "number": 1,
+      "title": "scene title",
+      "location": "location id",
+      "shots": [
+        {
+          "number": 1,
+          "location": "location id",
+          "cast": [ { "character": "character id", "outfit": "outfit name" } ],
+          "action": "what we see happen",
+          "lines": [ { "speaker": "character id", "text": "the exact words", "emotion": "how it is said" } ],
+          "seconds": 3,
+          "continues": false
+        }
+      ]
+    }
+  ]
+}
