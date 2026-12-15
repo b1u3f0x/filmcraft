@@ -265,7 +265,9 @@ platforms** G4, G9, G17; **performance** G16; **ecosystem** G11; **measurement**
 - **Have:** project-wide source transcript phrase search with context and source-time navigation (Text → Search;
   `docs/transcripts.md`), local Whisper transcription (in releases since G19), Kokoro-82M text-to-speech
   narration (#278), scene edit detection, colour match, and Generate picture / clip through the person's own
-  AI service keys (Settings › AI Integrations, Project panel › New Item › Generate…; `docs/ai.md`).
+  AI service keys (Settings › AI Integrations, Project panel › New Item › Generate…; `docs/ai.md`), and the
+  Drama Studio from an idea or script to an animatic sequence (Window › Drama Studio; `docs/drama.md`); its
+  keyframe and video stages come in phase 3.
 - **Needs:** openly licensed models we can ship. **150–300 h.**
 
 ## G13. Delivery formats
