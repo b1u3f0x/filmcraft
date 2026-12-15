@@ -8,6 +8,7 @@
 pub mod cast;
 pub mod episodes;
 pub mod references;
+pub mod shots;
 pub mod story;
 
 use std::path::Path;
@@ -33,6 +34,7 @@ pub fn commands() -> Vec<CommandSpec> {
     v.extend(episodes::commands());
     v.extend(cast::commands());
     v.extend(references::commands());
+    v.extend(shots::commands());
     v
 }
 
@@ -116,6 +118,7 @@ fn apply(s: &mut Session, p: &PendingStage, text: &str) -> Result<Option<String>
         Stage::Story => story::apply(s, p, text).map(|()| None),
         Stage::Episodes => episodes::apply(s, p, text).map(|()| None),
         Stage::Cast => cast::apply(s, p, text).map(|()| None),
+        Stage::ShotList => shots::apply(s, p, text),
         other => Err(format!("{} has no model step", other.label())),
     }
 }
