@@ -5,9 +5,12 @@
 //! craft-ai's [`model_picker`], the agent budget (saved to `ai-budget.json` at once, not with OK)
 //! and the request history ([`history_view`], collapsed).
 //!
-//! Only the person changes these: a budget edit, a reset, a model choice or clearing the history
-//! that arrives as control input (an agent or script driving the window) is refused and the page
-//! says so, as agents can never grant themselves budget or consent.
+//! Only the person changes these. In a pass driven by control input (an agent or script using
+//! `ui.click`, `ui.type`, `ui.key`) every control of the section is disabled, so control input can
+//! neither type, press nor choose anything here: agents can never grant themselves budget, a
+//! connection or consent. A connection test the person started still runs (the panel is polled
+//! either way). A budget number that commits in such a pass (a field losing focus as it is
+//! disabled) is refused too and the page says so.
 //!
 //! Automation keys: `settings.ai.connections`, `settings.ai.tool.<id>` (the tool's Choose…),
 //! `settings.ai.picker.close`, `settings.ai.budget.images`, `settings.ai.budget.videoSeconds`,
@@ -47,6 +50,8 @@ struct SetupUi {
     message: String,
     /// The pass the section was last drawn in, to notice the page being shown again.
     last_pass: Option<u64>,
+    /// Where the section was last drawn, to tell its widgets' keyboard focus.
+    last_rect: Option<egui::Rect>,
 }
 
 struct ToolRow {
@@ -80,6 +85,9 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
         setup.log = None;
     }
     setup.last_pass = Some(pass);
+    if !person {
+        release_focus(ui, setup.last_rect);
+    }
     let ai = filmcraft_ai::state(&mut app.session);
     // The Settings window may draw the page more than once in a pass to measure it, a little off
     // where the real draw lands. Those drawings get their own ids (craft-ai's widgets are plain
@@ -87,9 +95,26 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
     let live = !ui.is_sizing_pass();
     let salt = if live { "settings.ai" } else { "settings.ai.sizing" };
     let at = Pass { person, live };
-    let changed = ui.push_id(salt, |ui| ui.vertical(|ui| draw(ui, &mut setup, ai, at)).inner).inner;
+    // One rule for control input: the whole section is disabled in its passes.
+    let shown = ui.push_id(salt, |ui| ui.add_enabled_ui(person, |ui| ui.vertical(|ui| draw(ui, &mut setup, ai, at)).inner).inner);
+    if live {
+        setup.last_rect = Some(shown.response.rect);
+    }
+    let changed = shown.inner;
     *app.session.extensions.get_or_insert_with(SetupUi::default) = setup;
     changed
+}
+
+/// In a pass of control input, a field of the section that has the keyboard gives it up before
+/// anything is drawn: a disabled egui text field still takes typed text while it has focus (the
+/// connection form's fields are plain egui ones). A budget field that loses focus this way commits
+/// in this pass, which [`budget`] refuses.
+fn release_focus(ui: &Ui, section: Option<egui::Rect>) {
+    let Some(section) = section else { return };
+    let Some(focused) = ui.memory(|m| m.focused()) else { return };
+    if ui.ctx().read_response(focused).is_some_and(|r| section.intersects(r.rect)) {
+        ui.memory_mut(|m| m.surrender_focus(focused));
+    }
 }
 
 fn draw(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
@@ -229,7 +254,7 @@ fn picker(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
         s.picking = None;
     }
     match action {
-        Some(PickerAction::Choose { connection, model }) if at.person => {
+        Some(PickerAction::Choose { connection, model }) => {
             let Ok(tools) = &ai.tools else { return false };
             let Some(role) = tools.role(tool) else { return false };
             match tools.client().bind(&role, &connection, &model) {
@@ -244,10 +269,6 @@ fn picker(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
                     false
                 }
             }
-        }
-        Some(PickerAction::Choose { .. }) => {
-            s.message = only_the_person();
-            false
         }
         Some(PickerAction::SetUp(_)) => {
             s.message = tl!("Add the service under Connections above, then choose its model here.").to_owned();
@@ -341,7 +362,7 @@ fn history(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
     }
     match action {
         Some(HistoryAction::Refresh) => s.log = None,
-        Some(HistoryAction::Clear) if at.person => {
+        Some(HistoryAction::Clear) => {
             if let Ok(tools) = &ai.tools
                 && let Err(e) = tools.client().clear_history()
             {
@@ -349,7 +370,6 @@ fn history(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
             }
             s.log = None;
         }
-        Some(HistoryAction::Clear) => s.message = only_the_person(),
         Some(HistoryAction::Export(csv)) => {
             ui.ctx().copy_text(csv);
             s.message = tl!("Copied the history as CSV.").to_owned();

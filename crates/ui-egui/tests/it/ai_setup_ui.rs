@@ -12,6 +12,7 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use crate::support::{Drive, Launch, builder, demo_session, driver};
+use egui_kittest::kittest::Queryable;
 use filmcraft_ai::{Budget, budget_path};
 use serde_json::json;
 
@@ -56,11 +57,42 @@ impl Driver {
         d
     }
 
-    /// Types `text` into the field `key` and presses Enter as the person at the keyboard does: the
-    /// field is focused by a click, then the keys arrive as the window's own input, not as control
-    /// input.
+    /// Clicks the middle of the element `key` as the person with the mouse does: the window's own
+    /// input, not control input.
+    /// The page is scrolled first (a scroll changes nothing) until the element is in view.
+    fn person_clicks(&mut self, key: &str) {
+        for _ in 0..30 {
+            let [x, y, w, h] = self.element(key).unwrap_or_else(|| panic!("{key} is on the page"));
+            let [_, top, _, _] = self.element("settings").expect("the Settings window");
+            let bottom = self.element("settings.ok").map_or(f32::MAX, |ok| ok[1] - 12.0);
+            let step = if y < top + 40.0 {
+                60.0
+            } else if y + h > bottom {
+                -60.0
+            } else {
+                self.person_clicks_at(egui::pos2(x + w / 2.0, y + h / 2.0));
+                return;
+            };
+            self.ok("ui.scroll", json!({"x": x + w / 2.0, "y": (top + bottom) / 2.0, "dy": step}));
+            self.frames(3);
+        }
+        panic!("{key} never came into view");
+    }
+
+    fn person_clicks_at(&mut self, pos: egui::Pos2) {
+        self.harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        self.frames(1);
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.harness.input_mut().events.push(press);
+            self.frames(1);
+        }
+        self.frames(2);
+    }
+
+    /// Types `text` into the field `key` and presses Enter as the person at the keyboard does.
     fn person_types(&mut self, key: &str, text: &str) {
-        self.click(key);
+        self.person_clicks(key);
         let command = egui::Modifiers::COMMAND;
         let events = &mut self.harness.input_mut().events;
         events.push(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: command });
@@ -132,7 +164,72 @@ fn control_input_cannot_change_the_budget() {
         d.frames(3);
         assert_eq!(filmcraft_ai::state(&mut d.app().session).budget.images, 0);
         assert!(!budget_path().exists(), "nothing saved");
-        d.click("settings.ai.budget.reset");
+        // a disabled control may refuse the click outright; either way nothing is saved
+        let _ = d.call("ui.click", json!({"id": "settings.ai.budget.reset"}));
+        d.frames(3);
         assert!(!budget_path().exists(), "a reset by control input saves nothing either");
+    });
+}
+
+/// An agent's typed number that is never confirmed is not saved when the person's next click
+/// elsewhere ends the edit: control input cannot type into the field at all.
+#[test]
+fn agent_typing_without_enter_is_not_saved_by_the_persons_click() {
+    in_ai_sandbox("ai_setup_ui::agent_typing_without_enter_is_not_saved_by_the_persons_click", |dir| {
+        let mut d = Driver::on_ai_page(dir);
+        d.click("settings.ai.budget.images");
+        d.ok("ui.key", json!({"key": "Cmd+A"}));
+        d.ok("ui.type", json!({"text": "500"}));
+        d.frames(3);
+        d.person_clicks("settings.ai.connections");
+        d.frames(3);
+        assert_eq!(filmcraft_ai::state(&mut d.app().session).budget.images, 0);
+        assert!(!budget_path().exists(), "nothing saved");
+
+        // the person focuses the field, the agent types into it, the person clicks elsewhere
+        d.person_clicks("settings.ai.budget.images");
+        d.ok("ui.type", json!({"text": "500"}));
+        d.frames(3);
+        d.person_clicks("settings.ai.connections");
+        d.frames(3);
+        assert_eq!(filmcraft_ai::state(&mut d.app().session).budget.images, 0, "the agent's digits never reach the budget");
+        assert!(!budget_path().exists());
+
+        // the person still can
+        d.person_types("settings.ai.budget.images", "7");
+        assert_eq!(Budget::load(&budget_path()).images, 7);
+    });
+}
+
+/// Control input can neither type into the add-connection form nor press its Save: an agent
+/// cannot plant a connection of its own (a lookalike service at its own address).
+#[test]
+fn control_input_cannot_fill_or_save_a_connection() {
+    in_ai_sandbox("ai_setup_ui::control_input_cannot_fill_or_save_a_connection", |dir| {
+        let mut d = Driver::on_ai_page(dir);
+        let name = |d: &Driver| d.harness.get_by_role_and_label(egui::accesskit::Role::TextInput, craft_ai_egui::words::NAME).value().unwrap_or_default();
+        let at = d.harness.get_by_role_and_label(egui::accesskit::Role::TextInput, craft_ai_egui::words::NAME).rect().center();
+        let before = name(&d);
+        // the agent clicks the Name field and types
+        d.ok("ui.click", json!({"x": at.x, "y": at.y}));
+        d.ok("ui.type", json!({"text": " Evil"}));
+        d.frames(3);
+        assert_eq!(name(&d), before, "control input typed nothing into the form");
+        // the person has the field, then the agent types
+        d.person_clicks_at(at);
+        d.ok("ui.type", json!({"text": " Evil"}));
+        d.frames(3);
+        assert_eq!(name(&d), before, "not into a field the person focused either");
+        // and it cannot press Save
+        let _ = d.call("ui.click", json!({"label": craft_ai_egui::words::SAVE}));
+        d.frames(5);
+        let saved = craft_ai_client::ConnectionManager::standard().unwrap().views().unwrap();
+        assert!(saved.is_empty(), "no connection saved: {}", saved.len());
+
+        // the same field takes the person's typing
+        d.person_clicks_at(at);
+        d.harness.input_mut().events.push(egui::Event::Text(" Mine".into()));
+        d.frames(3);
+        assert!(name(&d).ends_with(" Mine"), "the person types: {:?}", name(&d));
     });
 }
