@@ -4856,6 +4856,7 @@ dependencies = [
  "craft-ai-client",
  "craft-ai-core",
  "craft-ai-egui",
+ "craft-ai-native",
  "craft-asr",
  "craft-behavior",
  "craft-ui",

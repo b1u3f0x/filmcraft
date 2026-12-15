@@ -523,3 +523,39 @@ fn clip_with_start_uses_animate_picture() {
         assert_eq!(side.seconds, Some(6));
     });
 }
+
+#[test]
+fn open_generate_takes_a_prefill() {
+    with_ai_dir("open_generate_takes_a_prefill", |dir| {
+        let mut s = Session::default();
+        let picture = dir.join("fox.png");
+        std::fs::write(&picture, png()).unwrap();
+        let v = s.execute("file.import", json!({"paths": [picture.to_string_lossy()]})).unwrap();
+        let item = s.project.items.keys().copied().max().map(|i| i.0).unwrap_or_else(|| panic!("imported: {v}"));
+        // no sidecar: refused, and nothing is opened
+        assert!(s.execute("ai.openGenerate", json!({"item": item})).is_err());
+        assert_eq!(filmcraft_ai::state(&mut s).open_generate, None);
+        let side = filmcraft_ai::Sidecar {
+            version: 1,
+            tool: "generate-image".into(),
+            service: "Fake AI".into(),
+            model: "fake-model".into(),
+            prompt: "a fox".into(),
+            start: None,
+            end: None,
+            aspect: "1:1".into(),
+            seconds: None,
+            created: 0,
+        };
+        filmcraft_ai::sidecar::write_sidecar(&picture, &side).unwrap();
+        s.execute("ai.openGenerate", json!({"item": item, "variations": 4})).unwrap();
+        let open = filmcraft_ai::state(&mut s).open_generate.clone().unwrap();
+        assert_eq!(open, filmcraft_ai::OpenGenerate { bin: None, item: Some(item), variations: 4, start: None });
+        let r = filmcraft_ai::request_for_item(&s, item).unwrap();
+        assert_eq!((r.kind, r.prompt.as_str(), r.aspect.as_str(), r.regenerate_of), (Kind::Picture, "a fox", "1:1", Some(item)));
+        assert!(s.execute("ai.openGenerate", json!({"item": item, "variations": 5})).is_err());
+        s.execute("ai.openGenerate", json!({"start": picture.to_string_lossy(), "bin": 7})).unwrap();
+        let open = filmcraft_ai::state(&mut s).open_generate.clone().unwrap();
+        assert_eq!(open, filmcraft_ai::OpenGenerate { bin: Some(7), item: None, variations: 1, start: Some(picture) });
+    });
+}

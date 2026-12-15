@@ -1,5 +1,6 @@
 //! The AI state kept on a [`Session`]: the tool view, the consent ledger and UI requests.
 
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use craft_ai_client::{AiClient, AppTools, ProviderFactory};
@@ -17,9 +18,9 @@ pub struct AiState {
     pub tools: Result<AppTools, String>,
     /// The person's saved agreements for FilmCraft (empty when none or unreadable).
     pub ledger: ConsentLedger,
-    /// Set by `ai.openGenerate` for the UI: `Some(bin)` opens Generate… for that bin (`None` bin
-    /// = the default one). The UI takes it.
-    pub open_generate: Option<Option<u64>>,
+    /// Set by `ai.openGenerate` for the UI: opens Generate… with what it names filled in. The UI
+    /// takes it.
+    pub open_generate: Option<OpenGenerate>,
     /// What agents may spend, loaded from `ai-budget.json` in the data folder (zero when none).
     pub budget: Budget,
     /// Generate jobs still running or not yet imported (see `generate::poll`).
@@ -48,6 +49,27 @@ impl AiState {
             }
         };
         Self { tools, ledger, open_generate: None, budget: Budget::load(&budget_path()), pending: Vec::new(), records: Vec::new() }
+    }
+}
+
+/// What `ai.openGenerate` asks the window to open Generate… with. Nothing here is sent anywhere:
+/// the person still presses Make.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenGenerate {
+    /// The bin results go to (`None`: the AI Generated bin).
+    pub bin: Option<u64>,
+    /// A generated item whose sidecar fills the dialog in (Regenerate, Make Variations); its
+    /// results go to that item's bin.
+    pub item: Option<u64>,
+    /// How many takes Make starts, 1 to 4.
+    pub variations: u32,
+    /// A start picture (Animate…): the dialog opens on a clip from it.
+    pub start: Option<PathBuf>,
+}
+
+impl Default for OpenGenerate {
+    fn default() -> Self {
+        Self { bin: None, item: None, variations: 1, start: None }
     }
 }
 

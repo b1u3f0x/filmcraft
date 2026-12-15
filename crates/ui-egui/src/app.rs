@@ -496,6 +496,8 @@ impl FilmcraftApp {
         // later: a drop is reported once and nothing may be waiting to wake the next frame.
         self.handle_drops(&ctx);
         self.error_window(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::ai::frame(self, ui);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notices::show(self, ui.ctx()))).is_err() {
             log::warn!("the notice window panicked");
         }

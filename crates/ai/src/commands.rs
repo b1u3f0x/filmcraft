@@ -5,19 +5,21 @@ use std::time::{Duration, Instant};
 
 use craft_ai_client::{AppTools, RoleStatus};
 use filmcraft_engine::commands::CommandSpec;
-use filmcraft_engine::project::{ItemId, MediaRef};
 use filmcraft_engine::{EngineError, Result, Session};
 use serde_json::{Map, Value, json};
 
 use crate::budget::Caller;
 use crate::generate::{self, GenerateRequest, Kind};
-use crate::sidecar::read_sidecar;
-use crate::state::state;
+use crate::sidecar::request_for_item;
+use crate::state::{OpenGenerate, state};
 use crate::tools::{TOOLS, fallback};
 
 /// The parameters `ai.generate` and `ai.plan` take.
 const GENERATE: &str =
     r#"{"kind":"picture|clip","prompt":str,"start":path?,"end":path?,"aspect":"16:9|9:16|1:1"="9:16","seconds":int?=5,"bin":binId?,"wait":bool=false}"#;
+
+/// The parameters `ai.openGenerate` takes.
+const OPEN: &str = r#"{"bin":binId?,"item":id?,"variations":int?=1,"start":path?}"#;
 
 /// The longest `ai.generate` with `wait` blocks.
 const WAIT_LIMIT: Duration = Duration::from_secs(16 * 60);
@@ -33,7 +35,7 @@ pub fn commands() -> Vec<CommandSpec> {
         unjournaled("ai.jobs", "AI Jobs", "{}", jobs_cmd),
         unjournaled("ai.cancel", "AI Cancel", r#"{"job":id}"#, cancel_cmd),
         unjournaled("ai.regenerate", "AI Regenerate", r#"{"item":id,"variations":int?=1}"#, regenerate_cmd),
-        unjournaled("ai.openGenerate", "Generate…", r#"{"bin":binId?}"#, open_generate_cmd),
+        unjournaled("ai.openGenerate", "Generate…", OPEN, open_generate_cmd),
     ]
 }
 
@@ -174,23 +176,7 @@ fn regenerate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     if !(1..=4).contains(&n) {
         return Err(bad("ai.regenerate", "`variations` must be 1 to 4"));
     }
-    let item = s.project.item(ItemId(id)).ok_or_else(|| fail(format!("no item {id}")))?;
-    let path = match item.as_media().map(|m| &m.media) {
-        Some(MediaRef::File { path }) => PathBuf::from(path),
-        _ => return Err(fail("this item is not a generated file")),
-    };
-    let side = read_sidecar(&path).ok_or_else(|| fail("this item has no AI sidecar (.ai.json), so its prompt is not known"))?;
-    let bin = s.project.root.parent_of(ItemId(id)).filter(|b| *b != s.project.root.id).map(|b| b.0);
-    let req = GenerateRequest {
-        kind: if side.tool == "generate-image" { Kind::Picture } else { Kind::Clip },
-        prompt: side.prompt,
-        start: side.start,
-        end: side.end,
-        aspect: side.aspect,
-        seconds: side.seconds,
-        bin,
-        regenerate_of: Some(id),
-    };
+    let req = request_for_item(s, id).map_err(fail)?;
     let mut jobs = Vec::new();
     for _ in 0..n {
         match generate::start(s, req.clone(), Caller::Agent, None) {
@@ -202,9 +188,24 @@ fn regenerate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "jobs": jobs }))
 }
 
-/// `ai.openGenerate {"bin":binId?}` → `{"open":true}`: asks the window to open Generate… (no
-/// AI call).
+/// `ai.openGenerate {"bin"?,"item"?,"variations"?,"start"?}` → `{"open":true}`: asks the window to
+/// open Generate…, filled in from `item`'s sidecar (Regenerate, Make Variations: `variations`
+/// takes) or on a clip from the picture `start` (Animate…). Sends nothing: the person presses Make.
 fn open_generate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
-    state(s).open_generate = Some(p["bin"].as_u64());
+    const CMD: &str = "ai.openGenerate";
+    let variations = match &p["variations"] {
+        Value::Null => 1,
+        v => v.as_u64().filter(|n| (1..=4).contains(n)).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(CMD, "`variations` must be 1 to 4"))?,
+    };
+    let item = p["item"].as_u64();
+    if let Some(id) = item {
+        // refused now, so a caller hears why rather than a dialog opening empty
+        request_for_item(s, id).map_err(fail)?;
+    }
+    let start = p["start"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
+    if item.is_some() && start.is_some() {
+        return Err(bad(CMD, "give `item` or `start`, not both"));
+    }
+    state(s).open_generate = Some(OpenGenerate { bin: p["bin"].as_u64(), item, variations, start });
     Ok(json!({ "open": true }))
 }

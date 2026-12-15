@@ -1175,7 +1175,7 @@ pub fn quantize(t: filmcraft_time::Tick) -> filmcraft_time::Tick {
     filmcraft_time::Tick((t.0 / q) * q)
 }
 
-pub const NEW_ITEMS: [(&str, &str); 8] = [
+pub const NEW_ITEMS: &[(&str, &str)] = &[
     ("Sequence…", "file.newSequence"),
     ("Adjustment Layer…", "file.newAdjustmentLayer"),
     ("Bars and Tone…", "file.newBarsAndTone"),
@@ -1184,6 +1184,9 @@ pub const NEW_ITEMS: [(&str, &str); 8] = [
     ("Universal Counting Leader…", "file.newCountingLeader"),
     ("Transparent Video…", "file.newTransparentVideo"),
     ("Demo Footage", "file.importDemoFootage"),
+    // AI (desktop only): opens the Generate dialog for the bin
+    #[cfg(not(target_arch = "wasm32"))]
+    ("Generate…", "ai.openGenerate"),
 ];
 
 /// The bin of a New Item menu action (`{"bin": .., "newItem": true}`, nothing else): `Some(None)` is

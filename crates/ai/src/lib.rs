@@ -18,8 +18,8 @@ pub use craft_ai_core as core;
 pub use budget::{Budget, Caller, Reservation, Work, budget_path, data_dir, set_data_dir_for_tests, today, work_for};
 pub use commands::commands;
 pub use generate::{GenerateRequest, Kind, PendingJob, PlanView};
-pub use sidecar::{Sidecar, read_sidecar};
-pub use state::{AiState, factory, set_factory_for_tests, state};
+pub use sidecar::{Sidecar, read_sidecar, request_for_item};
+pub use state::{AiState, OpenGenerate, factory, set_factory_for_tests, state};
 pub use tools::{ANIMATE, APP, TOOLS, animate_role};
 
 /// Adds the `ai.*` commands and the AI poller to the engine. Call it at the top of `main`, before

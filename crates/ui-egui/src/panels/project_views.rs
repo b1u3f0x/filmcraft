@@ -515,6 +515,9 @@ pub(crate) fn item_nodes(app: &FilmcraftApp, id: ItemId, targets: &[u64]) -> Vec
         ];
         nodes.push(Node::submenu(I18N.t(lang(), "Proxy").to_string(), proxy).keyed(k("proxy")));
     }
+    // AI (desktop only): Regenerate / Make Variations / Animate… open Generate… filled in
+    #[cfg(not(target_arch = "wasm32"))]
+    nodes.extend(crate::ai::generate::item_rows(&app.session, id).into_iter().map(|(label, params, part)| row("ai.openGenerate", params, label, k(part))));
     nodes.push(Node::Separator);
     nodes.push(on_items(targets, "project.delete", json!({"items": targets}), "Clear", k("clear")));
     nodes

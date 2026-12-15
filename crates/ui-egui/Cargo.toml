@@ -109,3 +109,7 @@ filmcraft-ai = { workspace = true }
 craft-ai-client = { workspace = true }
 craft-ai-core = { workspace = true }
 craft-ai-egui = { workspace = true }
+
+# The AI tests put a fake connection in their sandbox AI folder (native only, as the AI layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+craft-ai-native = { workspace = true }

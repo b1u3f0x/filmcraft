@@ -86,7 +86,8 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
     }
     setup.last_pass = Some(pass);
     if !person {
-        release_focus(ui, setup.last_rect);
+        // a budget field that loses focus this way commits in this pass, which `budget` refuses
+        super::release_focus(ui, setup.last_rect);
     }
     let ai = filmcraft_ai::state(&mut app.session);
     // The Settings window may draw the page more than once in a pass to measure it, a little off
@@ -103,18 +104,6 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui) -> bool {
     let changed = shown.inner;
     *app.session.extensions.get_or_insert_with(SetupUi::default) = setup;
     changed
-}
-
-/// In a pass of control input, a field of the section that has the keyboard gives it up before
-/// anything is drawn: a disabled egui text field still takes typed text while it has focus (the
-/// connection form's fields are plain egui ones). A budget field that loses focus this way commits
-/// in this pass, which [`budget`] refuses.
-fn release_focus(ui: &Ui, section: Option<egui::Rect>) {
-    let Some(section) = section else { return };
-    let Some(focused) = ui.memory(|m| m.focused()) else { return };
-    if ui.ctx().read_response(focused).is_some_and(|r| section.intersects(r.rect)) {
-        ui.memory_mut(|m| m.surrender_focus(focused));
-    }
 }
 
 fn draw(ui: &mut Ui, s: &mut SetupUi, ai: &mut AiState, at: Pass) -> bool {
