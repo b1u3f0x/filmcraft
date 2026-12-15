@@ -235,6 +235,10 @@ impl VideoEncoder for AmfEncoder {
         Some("AMD AMF")
     }
 
+    fn id(&self) -> &'static str {
+        "amf"
+    }
+
     fn encode(&mut self, f: &EncoderFrame) -> Result<Vec<EncodedPacket>> {
         if f.width != self.w || f.height != self.h {
             return Err(ExportError::Encode(format!("AMD AMF: picture size {}x{} does not match encoder {}x{}", f.width, f.height, self.w, self.h)));

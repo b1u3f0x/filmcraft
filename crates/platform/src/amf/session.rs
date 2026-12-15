@@ -489,15 +489,35 @@ impl Session {
     }
 
     pub fn drain(&mut self) -> Result<Vec<Packet>, String> {
-        // SAFETY: `self.component` is the initialised encoder, used only through `&mut self`.
-        unsafe {
-            let res = ((*(*self.component).vtbl).drain)(self.component);
-            if res != AMF_OK {
-                return Err(format!("AMF Drain failed ({res})"));
-            }
+        let component = self.component;
+        // AMF answers Drain with AMF_INPUT_FULL while its output queue is full: take the waiting
+        // output and ask again, as `submit` does for SubmitInput.
+        // SAFETY: `component` is the initialised encoder, used only through `&mut self`.
+        let call = || unsafe { ((*(*component).vtbl).drain)(component) };
+        let (res, mut packets) = Self::retry_while_full(Duration::from_secs(5), call, || self.query_packets())?;
+        if res != AMF_OK {
+            return Err(format!("AMF Drain failed ({res})"));
         }
+        packets.extend(Self::drain_loop(Duration::from_secs(5), || self.poll_output(true))?);
+        Ok(packets)
+    }
 
-        Self::drain_loop(Duration::from_secs(5), || self.poll_output(true))
+    /// Makes `call` until it stops answering AMF_INPUT_FULL or `timeout` passes, collecting the
+    /// encoder's waiting output between tries. Returns the last answer and what was collected.
+    pub(crate) fn retry_while_full<C, Q>(timeout: Duration, mut call: C, mut collect: Q) -> Result<(i32, Vec<Packet>), String>
+    where
+        C: FnMut() -> i32,
+        Q: FnMut() -> Result<Vec<Packet>, String>,
+    {
+        let mut packets = Vec::new();
+        let start = Instant::now();
+        let mut res = call();
+        while res == AMF_INPUT_FULL && start.elapsed() < timeout {
+            packets.append(&mut collect()?);
+            std::thread::sleep(Duration::from_millis(1));
+            res = call();
+        }
+        Ok((res, packets))
     }
 
     pub(crate) fn drain_loop<F>(timeout: Duration, mut poller: F) -> Result<Vec<Packet>, String>
@@ -740,6 +760,25 @@ mod tests {
         let res = Session::drain_loop(Duration::from_millis(20), || Ok((vec![], false)));
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("timed out before receiving EOF"));
+    }
+
+    #[test]
+    fn a_full_queue_is_emptied_and_the_call_made_again() {
+        let mut answers = [AMF_INPUT_FULL, AMF_INPUT_FULL, AMF_OK].into_iter();
+        let mut n = 0u8;
+        let collect = || {
+            n += 1;
+            Ok(vec![Packet { data: vec![n], key: false, pts: 0, dts: 0 }])
+        };
+        let (res, packets) = Session::retry_while_full(Duration::from_secs(1), || answers.next().unwrap(), collect).unwrap();
+        assert_eq!(res, AMF_OK);
+        assert_eq!(packets.iter().map(|p| p.data[0]).collect::<Vec<_>>(), [1, 2], "the output waiting before each retry, in order");
+    }
+
+    #[test]
+    fn a_queue_that_stays_full_gives_up_with_that_answer() {
+        let (res, _) = Session::retry_while_full(Duration::from_millis(20), || AMF_INPUT_FULL, || Ok(vec![])).unwrap();
+        assert_eq!(res, AMF_INPUT_FULL);
     }
 
     #[test]

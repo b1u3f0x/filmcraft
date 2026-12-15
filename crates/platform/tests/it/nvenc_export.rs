@@ -110,11 +110,12 @@ fn hardware_export_matches_the_software_export() {
         return;
     }
     assert_eq!(report.frames, 72);
-    assert_eq!(after.frames - before.frames, 72, "every picture went through NVENC");
+    assert_eq!(after.frames - before.frames, 72, "every picture went through the hardware encoder");
     // the result names the encoder that wrote the file, so a hardware-written file is not
-    // mistaken for a software-written one (#4339)
-    assert_eq!(report.encoder.as_deref(), Some("NVENC"));
-    assert_eq!(report.encoder_id, "nvenc", "the stable identifier");
+    // mistaken for a software-written one (#4339): NVENC where there is an NVIDIA GPU, else AMF
+    let (name, id) = if filmcraft_platform::nvenc::available() { ("NVENC", "nvenc") } else { ("AMD AMF", "amf") };
+    assert_eq!(report.encoder.as_deref(), Some(name));
+    assert_eq!(report.encoder_id, id, "the stable identifier");
     assert!(!report.warnings.iter().any(|w| w.contains("declined")), "nothing declined the hardware encoder");
 
     let (soft, hard) = (decode(&soft_path), decode(&hw_path));
