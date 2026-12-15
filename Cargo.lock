@@ -4890,6 +4890,7 @@ dependencies = [
  "filmcraft-codecs",
  "filmcraft-color",
  "filmcraft-dng",
+ "filmcraft-drama",
  "filmcraft-edit",
  "filmcraft-engine",
  "filmcraft-export",
