@@ -24,7 +24,7 @@ pub struct DramaState {
 }
 
 /// A stage job waiting for its model reply.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct PendingStage {
     pub job: u64,
     pub stage: Stage,
@@ -38,6 +38,10 @@ pub struct PendingStage {
     pub episode: Option<u32>,
     /// Which pass of a several-pass stage (the shot list: 0 shots, 1 camera, 2 acting).
     pub pass: u8,
+    /// Who started it: a retry or a next pass goes out under the same rules.
+    pub caller: Caller,
+    /// The person's OK given for this run in the window, if any.
+    pub ledger: Option<filmcraft_ai::core::ConsentLedger>,
 }
 
 /// The session's drama state, built on first use.

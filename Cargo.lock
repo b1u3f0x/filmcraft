@@ -4474,6 +4474,9 @@ dependencies = [
 name = "filmcraft-drama"
 version = "0.21.1"
 dependencies = [
+ "craft-ai-client",
+ "craft-ai-core",
+ "craft-ai-native",
  "filmcraft-ai",
  "filmcraft-engine",
  "filmcraft-project",

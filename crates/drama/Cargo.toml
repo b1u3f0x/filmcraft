@@ -17,6 +17,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+craft-ai-client = { workspace = true }
+craft-ai-core = { workspace = true }
+craft-ai-native = { workspace = true }
 filmcraft-project = { workspace = true }
 filmcraft-testkit = { workspace = true }
 tempfile = "3"
